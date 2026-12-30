@@ -1,11 +1,11 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy.orm import Session
-
 from app.models.document import Document
+from app.models.user import User
 from app.repositories.documents import DocumentRepository
 from app.repositories.import_batches import ImportBatchRepository
+from sqlalchemy.orm import Session
 from tests.fixtures.pdf.synthetic_bnp_builder import build_known_totals_pdf
 from tests.import_helpers import current_account_id
 
@@ -63,7 +63,7 @@ def test_synthetic_pdf_preview_and_idempotent_reimport(client) -> None:
 
 
 def test_pdf_reupload_reuses_batch_when_hash_hits_orphan_document(
-    client, db_session: Session, seeded_user
+    client, db_session: Session, seeded_user: User
 ) -> None:
     """Reuse must follow account file hash to an existing batch, not only the first document row."""
     account_id = current_account_id(client)
