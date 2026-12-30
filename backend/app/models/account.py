@@ -1,9 +1,10 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Numeric,
@@ -31,6 +32,7 @@ class Account(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     masked_external_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
     opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    opening_balance_as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

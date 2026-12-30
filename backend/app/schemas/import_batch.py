@@ -13,6 +13,8 @@ class ImportPdfReconciliationRead(BaseModel):
     movements_total: str | None = None
     balances_reconcile: bool | None = None
     warnings: list[str] = Field(default_factory=list)
+    opening_as_of: str | None = None
+    closing_as_of: str | None = None
 
 
 class ImportPdfContextRead(BaseModel):

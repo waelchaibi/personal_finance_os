@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.accounts import router as accounts_router
+from app.api.routes.analytics import router as analytics_router
 from app.api.routes.categories import router as categories_router
 from app.api.routes.health import router as health_router
 from app.api.routes.imports import router as imports_router
@@ -25,3 +26,4 @@ app.include_router(accounts_router)
 app.include_router(transactions_router)
 app.include_router(categories_router)
 app.include_router(imports_router)
+app.include_router(analytics_router)

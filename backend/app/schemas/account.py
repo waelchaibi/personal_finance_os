@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -16,6 +16,7 @@ class AccountRead(BaseModel):
     currency: str
     masked_external_reference: str | None
     opening_balance: MoneyStr | None
+    opening_balance_as_of: date | None
     is_active: bool
     created_at: datetime
     updated_at: datetime

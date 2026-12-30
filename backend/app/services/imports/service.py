@@ -264,6 +264,7 @@ class ImportService:
             document.extraction_method = extraction.method
             document.detected_institution = "BNP Paribas" if detection.supported else None
             document.detected_format = detection.format_name
+            self._persist_pdf_statement_balances(document, parsed)
 
             if adapter is None or parsed is None or not parsed.rows:
                 batch.status = "needs_review"
@@ -617,6 +618,8 @@ class ImportService:
         reconciliation = None
         if parsed is not None and parsed.reconciliation is not None:
             recon = parsed.reconciliation
+            opening_as_of = getattr(recon, "opening_as_of", None)
+            closing_as_of = getattr(recon, "closing_as_of", None)
             reconciliation = ImportPdfReconciliationRead(
                 opening_balance=(
                     str(recon.opening_balance) if recon.opening_balance is not None else None
@@ -627,8 +630,31 @@ class ImportService:
                 movements_total=str(recon.movements_total),
                 balances_reconcile=recon.balances_reconcile,
                 warnings=list(recon.warnings),
+                opening_as_of=opening_as_of.isoformat() if opening_as_of is not None else None,
+                closing_as_of=closing_as_of.isoformat() if closing_as_of is not None else None,
             )
         return ImportPdfContextRead(extracted_text=extracted_text, reconciliation=reconciliation)
+
+    def _persist_pdf_statement_balances(self, document: Document, parsed) -> None:
+        """Store parser-found statement balances. Coverage uses SOLDE as-of dates only."""
+        if parsed is None or parsed.reconciliation is None:
+            return
+        recon = parsed.reconciliation
+        if recon.opening_balance is not None:
+            document.recorded_opening_balance = as_money(recon.opening_balance)
+        if recon.closing_balance is not None:
+            document.recorded_closing_balance = as_money(recon.closing_balance)
+        opening_as_of = getattr(recon, "opening_as_of", None)
+        closing_as_of = getattr(recon, "closing_as_of", None)
+        if opening_as_of is not None:
+            document.recorded_opening_as_of = opening_as_of
+        if closing_as_of is not None:
+            document.recorded_closing_as_of = closing_as_of
+        # Coverage is recorded only when both statement as-of dates were found.
+        # Do not infer coverage from min/max transaction dates.
+        if opening_as_of is not None and closing_as_of is not None:
+            document.statement_period_start = opening_as_of
+            document.statement_period_end = closing_as_of
 
     def _read_pdf_context(self, batch: ImportBatch) -> ImportPdfContextRead | None:
         if batch.source_type != "pdf" or not batch.mapping_json:
