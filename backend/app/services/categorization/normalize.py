@@ -17,3 +17,7 @@ def generic_merchant(description: str) -> str | None:
     merchant = _NON_MERCHANT.sub(" ", cleaned.replace("&", " & "))
     merchant = _SPACE.sub(" ", merchant).strip()
     return merchant or None
+
+
+def merchant_is_safe(merchant: str | None, *, max_length: int = 200) -> bool:
+    return merchant is None or len(merchant) <= max_length

@@ -18,6 +18,16 @@ _TRAILING_META = re.compile(
     r"\b(?:fra|nld|bel|deu|esp|ita|lux|che|gbr|usa|paris|france)\b$",
     re.IGNORECASE,
 )
+_FACTURE = re.compile(r"\bfacture\b", re.IGNORECASE)
+
+
+def looks_mixed_bnp_description(description: str) -> bool:
+    """True when a stored libellé still contains more than one operation."""
+    if len(_PACKED_DU.findall(description)) >= 2:
+        return True
+    if len(_FACTURE.findall(description)) >= 2:
+        return True
+    return False
 
 
 def normalize_bnp_merchant(description: str) -> str | None:

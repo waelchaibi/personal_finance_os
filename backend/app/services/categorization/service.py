@@ -5,7 +5,10 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.ingestion.banks.bnp_paribas.merchant import normalize_bnp_merchant
+from app.ingestion.banks.bnp_paribas.merchant import (
+    looks_mixed_bnp_description,
+    normalize_bnp_merchant,
+)
 from app.models.categorization_rule import CategorizationRule
 from app.models.category import Category
 from app.models.transaction import Transaction
@@ -14,9 +17,13 @@ from app.repositories.categories import CategoryRepository
 from app.repositories.categorization_rules import CategorizationRuleRepository
 from app.repositories.transactions import TransactionRepository
 from app.services.categorization.catalog import STARTER_CATEGORIES
-from app.services.categorization.confidence import MANUAL_CONFIDENCE, PREFILL_MINIMUM
+from app.services.categorization.confidence import (
+    MANUAL_CONFIDENCE,
+    MERCHANT_MAX_LENGTH,
+    PREFILL_MINIMUM,
+)
 from app.services.categorization.matcher import CategorizationSuggestion, suggest_category
-from app.services.categorization.normalize import generic_merchant
+from app.services.categorization.normalize import generic_merchant, merchant_is_safe
 
 
 class CategorizationError(ValueError):
@@ -55,6 +62,19 @@ class CategorizationService:
     ) -> CategorizationSuggestion:
         categories = self.ensure_starter_categories(user_id)
         merchant = self.merchant_for(description_original, source_type=source_type)
+        unsafe_reason = self._unsafe_suggestion_reason(
+            description_original, merchant, source_type=source_type
+        )
+        if unsafe_reason is not None:
+            return CategorizationSuggestion(
+                merchant_normalized=None,
+                category_id=None,
+                category_name=None,
+                source=None,
+                confidence=None,
+                needs_review=True,
+                warning=unsafe_reason,
+            )
         return suggest_category(
             description_original=description_original,
             merchant_normalized=merchant,
@@ -64,10 +84,26 @@ class CategorizationService:
             extraction_quality=extraction_quality,
         )
 
+    def _unsafe_suggestion_reason(
+        self, description_original: str, merchant: str | None, *, source_type: str
+    ) -> str | None:
+        if source_type == "pdf" and looks_mixed_bnp_description(description_original):
+            return "Stored description looks mixed; category was not suggested"
+        if merchant is not None and not merchant_is_safe(
+            merchant, max_length=MERCHANT_MAX_LENGTH
+        ):
+            return "Normalized merchant is too long to store safely"
+        return None
+
+    def safe_merchant(self, merchant: str | None) -> str | None:
+        if merchant_is_safe(merchant, max_length=MERCHANT_MAX_LENGTH):
+            return merchant
+        return None
+
     def apply_suggestion_fields(
         self, suggestion: CategorizationSuggestion
     ) -> tuple[uuid.UUID | None, str | None, Decimal | None, str | None]:
-        merchant = suggestion.merchant_normalized
+        merchant = self.safe_merchant(suggestion.merchant_normalized)
         if (
             suggestion.category_id is not None
             and suggestion.confidence is not None
@@ -155,8 +191,10 @@ class CategorizationService:
             source_type = (
                 "pdf" if (transaction.source_reference or "").startswith("pdf:") else "csv"
             )
-            transaction.merchant_normalized = self.merchant_for(
-                transaction.description_original, source_type=source_type
+            transaction.merchant_normalized = self.safe_merchant(
+                self.merchant_for(
+                    transaction.description_original, source_type=source_type
+                )
             )
         if save_rule and transaction.category_id is not None:
             pattern = transaction.merchant_normalized or transaction.description_original
@@ -213,6 +251,7 @@ class CategorizationService:
                 extraction_quality="high",
             )
             category_id, source, confidence, merchant = self.apply_suggestion_fields(suggestion)
+            merchant = self.safe_merchant(merchant)
             item = {
                 "transaction_id": str(transaction.id),
                 "description_original": transaction.description_original,
@@ -226,8 +265,6 @@ class CategorizationService:
             if suggestion.needs_review:
                 needs_review += 1
                 remain_uncategorized += 1
-                if apply and merchant:
-                    transaction.merchant_normalized = merchant
                 continue
             if category_id is None:
                 remain_uncategorized += 1

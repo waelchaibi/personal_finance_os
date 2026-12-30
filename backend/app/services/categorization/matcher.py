@@ -138,8 +138,9 @@ def suggest_category(
         )
 
     hits = _catalog_hits(merchant_normalized, cleaned)
+    distinct_keys = {key for key, _ in hits}
     category_names = {name for _, name in hits}
-    if len(category_names) > 1:
+    if len(distinct_keys) > 1 or len(category_names) > 1:
         return CategorizationSuggestion(
             merchant_normalized=merchant_normalized,
             category_id=None,
@@ -147,7 +148,7 @@ def suggest_category(
             source=None,
             confidence=None,
             needs_review=True,
-            warning="Description matched more than one merchant category",
+            warning="Description matched more than one merchant",
         )
     if len(category_names) == 1:
         category_name = next(iter(category_names))
