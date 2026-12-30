@@ -16,6 +16,8 @@ dependencies = [
   "alembic==1.14.0",
   "psycopg[binary]==3.2.3",
   "python-multipart==0.0.20",
+  "pymupdf==1.25.2",
+  "ocrmypdf==16.10.0",
 ]
 
 [project.optional-dependencies]

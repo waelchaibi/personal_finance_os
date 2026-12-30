@@ -24,6 +24,9 @@ class ImportRowRead(BaseModel):
     duplicate_status: str
     similar_transaction_id: uuid.UUID | None
     review_status: str
+    source_page: int | None = None
+    source_snippet: str | None = None
+    extraction_quality: str | None = None
 
 
 class ImportRowUpdate(BaseModel):

@@ -10,10 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.money import as_money
+from app.ingestion.banks.bnp_paribas.adapter import parse_with_bnp_adapter
+from app.ingestion.contracts import NormalizedTransaction
 from app.ingestion.csv.inspect import CsvInspectError
 from app.ingestion.csv.mapping import CsvMapping
 from app.ingestion.dedup import find_similar_transaction, fingerprint
-from app.ingestion.registry import select_csv_adapter
+from app.ingestion.pdf.detect import classify_pdf
+from app.ingestion.pdf.extract import extract_pdf, joined_text
+from app.ingestion.registry import select_csv_adapter, select_pdf_adapter
 from app.models.document import Document
 from app.models.import_batch import ImportBatch
 from app.models.import_row import ImportRow
@@ -25,7 +29,12 @@ from app.repositories.documents import DocumentRepository
 from app.repositories.import_batches import ImportBatchRepository
 from app.repositories.import_rows import ImportRowRepository
 from app.repositories.transactions import TransactionRepository
-from app.schemas.import_batch import ImportBatchRead, ImportInspectionRead
+from app.schemas.import_batch import (
+    ImportBatchRead,
+    ImportInspectionRead,
+    ImportPdfContextRead,
+    ImportPdfReconciliationRead,
+)
 from app.schemas.import_row import ImportRowRead, ImportRowUpdate
 
 
@@ -105,15 +114,13 @@ class ImportService:
             raise ImportError(str(error)) from error
 
         file_hash = hashlib.sha256(payload).hexdigest()
-        existing_document = self._documents.get_for_user_account_hash(
+        existing_batch = self._batches.get_for_user_account_file_hash(
             user.id, account_id, file_hash
         )
-        if existing_document is not None:
-            existing_batch = self._batches.get_for_user_document(user.id, existing_document.id)
-            if existing_batch is not None:
-                result = self._batch_read(existing_batch, include_inspection=True)
-                result.reused = True
-                return result
+        if existing_batch is not None:
+            result = self._batch_read(existing_batch, include_inspection=True)
+            result.reused = True
+            return result
 
         storage_key = f"{uuid.uuid4().hex}.csv"
         storage_path = self._storage_path(storage_key)
@@ -152,6 +159,149 @@ class ImportService:
         result = self._batch_read(batch, include_inspection=True)
         return result
 
+    def upload_pdf(
+        self,
+        user: User,
+        *,
+        account_id: uuid.UUID,
+        filename: str,
+        content_type: str,
+        payload: bytes,
+    ) -> tuple[ImportBatchRead, list[ImportRowRead]]:
+        account = self._accounts.get_for_user(user.id, account_id)
+        if account is None:
+            raise ImportError("Account not found", status_code=404)
+        if len(payload) > self._settings.max_upload_bytes:
+            raise ImportError("File exceeds the upload size limit")
+        if not payload:
+            raise ImportError("File is empty")
+        lowered = filename.lower()
+        if not (
+            payload.startswith(b"%PDF")
+            or lowered.endswith(".pdf")
+            or content_type == "application/pdf"
+        ):
+            raise ImportError("File is not a supported PDF")
+        try:
+            pdf_kind = classify_pdf(payload, max_pages=self._settings.max_pdf_pages)
+        except ValueError as error:
+            raise ImportError(str(error)) from error
+        if not pdf_kind.is_pdf:
+            raise ImportError("File is not a supported PDF")
+
+        file_hash = hashlib.sha256(payload).hexdigest()
+        existing_batch = self._batches.get_for_user_account_file_hash(
+            user.id, account_id, file_hash
+        )
+        if existing_batch is not None:
+            preview = self.get_preview(user.id, existing_batch.id)
+            if preview is not None:
+                batch_read, rows = preview
+                batch_read.reused = True
+                return batch_read, rows
+
+        storage_key = f"{uuid.uuid4().hex}.pdf"
+        storage_path = self._storage_path(storage_key)
+        storage_path.parent.mkdir(parents=True, exist_ok=True)
+        storage_path.write_bytes(payload)
+
+        document = self._documents.add(
+            Document(
+                user_id=user.id,
+                account_id=account.id,
+                original_filename=filename[:255],
+                mime_type=content_type or "application/pdf",
+                storage_key=storage_key,
+                file_hash=file_hash,
+                detected_institution=None,
+                detected_format="pdf",
+                processing_status="processing",
+                extraction_method=None,
+            )
+        )
+        batch = self._batches.add(
+            ImportBatch(
+                user_id=user.id,
+                account_id=account.id,
+                document_id=document.id,
+                source_type="pdf",
+                adapter_name=None,
+                adapter_version=None,
+                status="processing",
+                row_count=0,
+            )
+        )
+        self._session.commit()
+
+        extraction = extract_pdf(payload, likely_scanned=pdf_kind.likely_scanned)
+        try:
+            extracted_text = joined_text(extraction.pages)
+            if not extracted_text.strip():
+                batch.status = "failed"
+                batch.error_summary = "No extractable text was found in this PDF"
+                document.processing_status = "failed"
+                document.extraction_method = extraction.method
+                batch.mapping_json = json.dumps(
+                    {"kind": "pdf", "extracted_text": "", "reconciliation": None}
+                )
+                self._session.commit()
+                preview = self.get_preview(user.id, batch.id)
+                assert preview is not None
+                return preview
+
+            detection, parsed = parse_with_bnp_adapter(extraction, currency=account.currency)
+            adapter = select_pdf_adapter(extraction)
+            pdf_context = self._pdf_context_from_text(extracted_text, parsed)
+            batch.mapping_json = json.dumps(
+                {
+                    "kind": "pdf",
+                    "extracted_text": extracted_text,
+                    "reconciliation": pdf_context.reconciliation.model_dump()
+                    if pdf_context.reconciliation
+                    else None,
+                }
+            )
+            document.extraction_method = extraction.method
+            document.detected_institution = "BNP Paribas" if detection.supported else None
+            document.detected_format = detection.format_name
+
+            if adapter is None or parsed is None or not parsed.rows:
+                batch.status = "needs_review"
+                batch.error_summary = "PDF layout is not fully supported; review extracted text"
+                document.processing_status = "needs_review"
+                if adapter is not None:
+                    batch.adapter_name = adapter.name
+                    batch.adapter_version = adapter.version
+                self._session.commit()
+                preview = self.get_preview(user.id, batch.id)
+                assert preview is not None
+                return preview
+
+            batch.adapter_name = adapter.name
+            batch.adapter_version = adapter.version
+            invalid_count = self._persist_normalized_rows(
+                user, batch, account, parsed.rows, source_type="pdf"
+            )
+            batch.row_count = len(parsed.rows)
+            batch.invalid_count = invalid_count
+            if any(warn for warn in parsed.adapter_warnings):
+                batch.error_summary = "; ".join(parsed.adapter_warnings)
+            recon = parsed.reconciliation
+            if recon is not None and recon.balances_reconcile is False:
+                invalid_count = max(invalid_count, 0)
+                batch.error_summary = (
+                    (batch.error_summary + "; " if batch.error_summary else "")
+                    + "Statement balances do not reconcile with parsed movements"
+                )
+            batch.status = "needs_review" if invalid_count else "needs_review"
+            document.processing_status = "needs_review"
+            self._session.commit()
+            preview = self.get_preview(user.id, batch.id)
+            assert preview is not None
+            return preview
+        finally:
+            extraction.close()
+
     def apply_mapping(
         self, user: User, batch_id: uuid.UUID, mapping: CsvMapping
     ) -> tuple[ImportBatchRead, list[ImportRowRead]]:
@@ -178,71 +328,8 @@ class ImportService:
             raise ImportError(f"Mapped columns are missing: {', '.join(missing)}")
 
         self._rows.delete_for_batch(user.id, batch.id)
-        existing = self._transactions.list_for_account(user.id, account.id)
-        invalid_count = 0
-        for normalized in adapter.normalize(headers, data_rows, mapping, account.currency):
-            duplicate_status = "none"
-            similar_id = None
-            review_status = "accepted" if normalized.valid else "invalid"
-            dedup_hash = None
-            warnings = list(normalized.warnings)
-            if normalized.valid and normalized.transaction_date and normalized.amount is not None:
-                if normalized.source_reference:
-                    matched_ref = self._transactions.get_by_source_reference(
-                        user.id, account.id, normalized.source_reference
-                    )
-                    if matched_ref is not None:
-                        duplicate_status = "exact"
-                        review_status = "skipped"
-                        warnings.append("Exact duplicate of an existing bank reference")
-                if duplicate_status == "none":
-                    dedup_hash = fingerprint(
-                        account_id=account.id,
-                        transaction_date=normalized.transaction_date,
-                        booking_date=normalized.booking_date,
-                        amount=normalized.amount,
-                        currency=normalized.currency or account.currency,
-                        description_original=normalized.description_original or "",
-                    )
-                    if self._transactions.get_by_dedup_hash(user.id, account.id, dedup_hash):
-                        duplicate_status = "exact"
-                        review_status = "skipped"
-                        warnings.append("Exact duplicate of an existing transaction")
-                if duplicate_status == "none":
-                    similar = find_similar_transaction(
-                        normalized.transaction_date,
-                        normalized.amount,
-                        normalized.currency or account.currency,
-                        normalized.description_original or "",
-                        existing,
-                    )
-                    if similar is not None:
-                        duplicate_status = "similar"
-                        similar_id = similar.id
-                        review_status = "pending"
-                        warnings.append("Similar transaction needs review")
-            if not normalized.valid:
-                invalid_count += 1
-            self._rows.add(
-                ImportRow(
-                    user_id=user.id,
-                    import_batch_id=batch.id,
-                    source_row_number=normalized.source_row_number,
-                    raw_cells=json.dumps(normalized.raw_cells),
-                    transaction_date=normalized.transaction_date,
-                    booking_date=normalized.booking_date,
-                    description_original=normalized.description_original,
-                    amount=normalized.amount,
-                    currency=normalized.currency,
-                    source_reference=normalized.source_reference,
-                    warnings=json.dumps(warnings),
-                    duplicate_status=duplicate_status,
-                    similar_transaction_id=similar_id,
-                    review_status=review_status,
-                    deduplication_hash=dedup_hash,
-                )
-            )
-
+        normalized_rows = adapter.normalize(headers, data_rows, mapping, account.currency)
+        invalid_count = self._persist_normalized_rows(user, batch, account, normalized_rows)
         batch.mapping_json = mapping.model_dump_json()
         batch.invalid_count = invalid_count
         batch.status = "needs_review"
@@ -400,7 +487,11 @@ class ImportService:
                     is_internal_transfer=False,
                     status="posted",
                     source_reference=row.source_reference
-                    or f"csv:{batch.id}:{row.source_row_number}",
+                    or (
+                        f"pdf:{batch.id}:{row.source_row_number}"
+                        if batch.source_type == "pdf"
+                        else f"csv:{batch.id}:{row.source_row_number}"
+                    ),
                     deduplication_hash=dedup_hash,
                     categorization_source="manual" if row.category_id else None,
                     categorization_confidence=Decimal("1.0000") if row.category_id else None,
@@ -437,8 +528,125 @@ class ImportService:
     def _read_payload(self, document: Document) -> bytes:
         path = self._storage_path(document.storage_key)
         if not path.is_file():
-            raise ImportError("Stored CSV is missing")
+            raise ImportError("Stored import file is missing")
         return path.read_bytes()
+
+    def _persist_normalized_rows(
+        self,
+        user: User,
+        batch: ImportBatch,
+        account,
+        normalized_rows: list[NormalizedTransaction],
+        *,
+        source_type: str = "csv",
+    ) -> int:
+        existing = self._transactions.list_for_account(user.id, account.id)
+        invalid_count = 0
+        for normalized in normalized_rows:
+            duplicate_status = "none"
+            similar_id = None
+            review_status = "accepted" if normalized.valid else "invalid"
+            if normalized.valid and "ocr_derived" in normalized.warnings:
+                review_status = "pending"
+            dedup_hash = None
+            warnings = list(normalized.warnings)
+            if normalized.valid and normalized.transaction_date and normalized.amount is not None:
+                if normalized.source_reference:
+                    matched_ref = self._transactions.get_by_source_reference(
+                        user.id, account.id, normalized.source_reference
+                    )
+                    if matched_ref is not None:
+                        duplicate_status = "exact"
+                        review_status = "skipped"
+                        warnings.append("Exact duplicate of an existing bank reference")
+                if duplicate_status == "none":
+                    dedup_hash = fingerprint(
+                        account_id=account.id,
+                        transaction_date=normalized.transaction_date,
+                        booking_date=normalized.booking_date,
+                        amount=normalized.amount,
+                        currency=normalized.currency or account.currency,
+                        description_original=normalized.description_original or "",
+                    )
+                    if self._transactions.get_by_dedup_hash(user.id, account.id, dedup_hash):
+                        duplicate_status = "exact"
+                        review_status = "skipped"
+                        warnings.append("Exact duplicate of an existing transaction")
+                if duplicate_status == "none":
+                    similar = find_similar_transaction(
+                        normalized.transaction_date,
+                        normalized.amount,
+                        normalized.currency or account.currency,
+                        normalized.description_original or "",
+                        existing,
+                    )
+                    if similar is not None:
+                        duplicate_status = "similar"
+                        similar_id = similar.id
+                        review_status = "pending"
+                        warnings.append("Similar transaction needs review")
+            if not normalized.valid:
+                invalid_count += 1
+            self._rows.add(
+                ImportRow(
+                    user_id=user.id,
+                    import_batch_id=batch.id,
+                    source_row_number=normalized.source_row_number,
+                    raw_cells=json.dumps(normalized.raw_cells),
+                    transaction_date=normalized.transaction_date,
+                    booking_date=normalized.booking_date,
+                    description_original=normalized.description_original,
+                    amount=normalized.amount,
+                    currency=normalized.currency,
+                    source_reference=normalized.source_reference,
+                    warnings=json.dumps(warnings),
+                    duplicate_status=duplicate_status,
+                    similar_transaction_id=similar_id,
+                    review_status=review_status,
+                    deduplication_hash=dedup_hash,
+                    source_page=normalized.source_page,
+                    source_snippet=normalized.source_snippet,
+                    extraction_quality=normalized.extraction_quality,
+                )
+            )
+        if source_type == "csv":
+            batch.row_count = len(normalized_rows)
+        return invalid_count
+
+    def _pdf_context_from_text(self, extracted_text: str, parsed) -> ImportPdfContextRead:
+        reconciliation = None
+        if parsed is not None and parsed.reconciliation is not None:
+            recon = parsed.reconciliation
+            reconciliation = ImportPdfReconciliationRead(
+                opening_balance=(
+                    str(recon.opening_balance) if recon.opening_balance is not None else None
+                ),
+                closing_balance=(
+                    str(recon.closing_balance) if recon.closing_balance is not None else None
+                ),
+                movements_total=str(recon.movements_total),
+                balances_reconcile=recon.balances_reconcile,
+                warnings=list(recon.warnings),
+            )
+        return ImportPdfContextRead(extracted_text=extracted_text, reconciliation=reconciliation)
+
+    def _read_pdf_context(self, batch: ImportBatch) -> ImportPdfContextRead | None:
+        if batch.source_type != "pdf" or not batch.mapping_json:
+            return None
+        try:
+            payload = json.loads(batch.mapping_json)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict) or payload.get("kind") != "pdf":
+            return None
+        recon_payload = payload.get("reconciliation")
+        reconciliation = None
+        if isinstance(recon_payload, dict):
+            reconciliation = ImportPdfReconciliationRead.model_validate(recon_payload)
+        extracted = payload.get("extracted_text")
+        if not isinstance(extracted, str):
+            extracted = ""
+        return ImportPdfContextRead(extracted_text=extracted, reconciliation=reconciliation)
 
     def _refresh_invalid_count(self, user_id: uuid.UUID, batch: ImportBatch) -> None:
         rows = self._rows.list_for_batch(user_id, batch.id)
@@ -470,6 +678,7 @@ class ImportService:
                     )
             except (ImportError, CsvInspectError):
                 inspection = None
+        pdf_context = self._read_pdf_context(batch) if batch.source_type == "pdf" else None
         return ImportBatchRead(
             id=batch.id,
             account_id=batch.account_id,
@@ -487,6 +696,7 @@ class ImportService:
             detected_delimiter=batch.detected_delimiter,
             original_filename=document.original_filename if document else None,
             inspection=inspection,
+            pdf_context=pdf_context,
             created_at=batch.created_at,
             updated_at=batch.updated_at,
         )
@@ -511,4 +721,7 @@ class ImportService:
             duplicate_status=row.duplicate_status,
             similar_transaction_id=row.similar_transaction_id,
             review_status=row.review_status,
+            source_page=row.source_page,
+            source_snippet=row.source_snippet,
+            extraction_quality=row.extraction_quality,
         )

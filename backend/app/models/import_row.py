@@ -62,6 +62,9 @@ class ImportRow(Base):
     similar_transaction_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     review_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     deduplication_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_snippet: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    extraction_quality: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

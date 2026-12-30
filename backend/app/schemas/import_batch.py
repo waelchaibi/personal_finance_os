@@ -7,6 +7,19 @@ from app.ingestion.csv.mapping import CsvMapping
 from app.schemas.import_row import ImportRowRead
 
 
+class ImportPdfReconciliationRead(BaseModel):
+    opening_balance: str | None = None
+    closing_balance: str | None = None
+    movements_total: str | None = None
+    balances_reconcile: bool | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ImportPdfContextRead(BaseModel):
+    extracted_text: str
+    reconciliation: ImportPdfReconciliationRead | None = None
+
+
 class ImportInspectionRead(BaseModel):
     encoding: str
     delimiter: str
@@ -35,6 +48,7 @@ class ImportBatchRead(BaseModel):
     original_filename: str | None = None
     reused: bool = False
     inspection: ImportInspectionRead | None = None
+    pdf_context: ImportPdfContextRead | None = None
     created_at: datetime
     updated_at: datetime
 

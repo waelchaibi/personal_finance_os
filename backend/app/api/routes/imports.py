@@ -47,6 +47,28 @@ async def upload_csv(
         raise
 
 
+@router.post("/imports/pdf", response_model=ImportPreviewRead)
+async def upload_pdf(
+    account_id: uuid.UUID = Form(...),
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> ImportPreviewRead:
+    payload = await file.read()
+    try:
+        batch, rows = ImportService(session).upload_pdf(
+            user,
+            account_id=account_id,
+            filename=file.filename or "upload.pdf",
+            content_type=file.content_type or "application/pdf",
+            payload=payload,
+        )
+    except ImportError as error:
+        _raise(error)
+        raise
+    return ImportPreviewRead(batch=batch, rows=rows)
+
+
 @router.get("/imports/{batch_id}", response_model=ImportBatchRead)
 def get_import(
     batch_id: uuid.UUID,
