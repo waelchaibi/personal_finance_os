@@ -24,6 +24,7 @@ DESC_MAX = DEB_MIN
 
 DATE_TOKEN = re.compile(r"^(\d{2})\.(\d{2})(?:\.(\d{4}))?$")
 AMOUNT_TOKEN = re.compile(r"^(\d[\d\s]*),(\d{2})$")
+THOUSAND_GROUP = re.compile(r"^\d{1,3}$")
 FULL_DATE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 
 
@@ -62,6 +63,21 @@ def _parse_amount(token: str) -> Decimal | None:
     if match is None:
         return None
     return as_money(match.group(1).replace(" ", "") + "." + match.group(2))
+
+
+def _amount_from_column_words(words: list[Word]) -> Decimal | None:
+    """Merge split thousand groups (e.g. '1' + '791,53') in debit/credit columns."""
+    prefix: list[str] = []
+    for word in sorted(words, key=lambda item: item.x0):
+        token = word.text.replace("\u00a0", " ")
+        if AMOUNT_TOKEN.match(token):
+            combined = " ".join(prefix + [token]).strip()
+            return _parse_amount(combined)
+        if THOUSAND_GROUP.match(token):
+            prefix.append(token)
+        elif prefix:
+            prefix = []
+    return None
 
 
 def _parse_date_token(token: str, default_year: int) -> date | None:
@@ -130,25 +146,17 @@ def _description_tokens(words: list[Word]) -> list[str]:
 
 def _row_amount(words: list) -> tuple[Decimal | None, list[str]]:
     warnings: list[str] = []
-    debit_tokens = [
-        word.text
-        for word in words
-        if DEB_MIN < word.x0 < DEB_MAX and AMOUNT_TOKEN.match(word.text.replace("\u00a0", " "))
-    ]
-    credit_tokens = [
-        word.text
-        for word in words
-        if word.x0 > CRED_MIN and AMOUNT_TOKEN.match(word.text.replace("\u00a0", " "))
-    ]
-    if debit_tokens and credit_tokens:
+    debit_words = [word for word in words if DEB_MIN < word.x0 < DEB_MAX]
+    credit_words = [word for word in words if word.x0 > CRED_MIN]
+    debit_amount = _amount_from_column_words(debit_words)
+    credit_amount = _amount_from_column_words(credit_words)
+    if debit_amount is not None and credit_amount is not None:
         warnings.append("Both debit and credit amounts present on one line")
         return None, warnings
-    if debit_tokens:
-        amount = _parse_amount(debit_tokens[0])
-        return -amount if amount is not None else None, warnings
-    if credit_tokens:
-        amount = _parse_amount(credit_tokens[0])
-        return amount, warnings
+    if debit_amount is not None:
+        return -debit_amount, warnings
+    if credit_amount is not None:
+        return credit_amount, warnings
     warnings.append("Missing debit/credit amount")
     return None, warnings
 
@@ -232,16 +240,12 @@ def _parse_transactions_on_page(
 
 
 def _amount_from_words(words: list, *, debitor: bool) -> Decimal | None:
-    for word in words:
-        if not AMOUNT_TOKEN.match(word.text.replace("\u00a0", " ")):
-            continue
-        amount = _parse_amount(word.text)
-        if amount is None:
-            continue
-        if debitor:
-            return -amount
-        return amount
-    return None
+    amount = _amount_from_column_words(words)
+    if amount is None:
+        return None
+    if debitor:
+        return -amount
+    return amount
 
 
 def _balance_amount_from_neighbors(

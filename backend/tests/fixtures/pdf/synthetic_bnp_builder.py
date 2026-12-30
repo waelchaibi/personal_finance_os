@@ -82,6 +82,37 @@ def build_far_wrapped_description_pdf() -> bytes:
     return payload
 
 
+def build_split_thousand_credit_pdf() -> bytes:
+    """Credit amount split as thousand group + cents (e.g. '1' and '234,56' -> 1234.56)."""
+    doc = pymupdf.open()
+    page1 = doc.new_page(width=595, height=842)
+    page1.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page1.insert_text((28, 124), "Date", fontsize=9)
+    page1.insert_text((68, 124), "Nature", fontsize=9)
+    page1.insert_text((307, 124), "Valeur", fontsize=9)
+    page1.insert_text((420, 124), "Débit", fontsize=9)
+    page1.insert_text((516, 124), "Crédit", fontsize=9)
+    page1.insert_text((420, 363), "10,00", fontsize=9)
+    page1.insert_text((68, 363.3), "SOLDE DEBITEUR AU 01.12.2026", fontsize=9)
+    page1.insert_text((68, 160), "SYNTHETIC SPLIT THOUSAND CREDIT", fontsize=9)
+    page1.insert_text((28, 160.3), "02.12", fontsize=9)
+    page1.insert_text((307, 160.3), "02.12", fontsize=9)
+    page1.insert_text((508, 160.3), "1", fontsize=9)
+    page1.insert_text((516, 160.3), "234,56", fontsize=9)
+    page2 = doc.new_page(width=595, height=842)
+    page2.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page2.insert_text((28, 124), "Date", fontsize=9)
+    page2.insert_text((68, 124), "Nature", fontsize=9)
+    page2.insert_text((307, 124), "Valeur", fontsize=9)
+    page2.insert_text((420, 124), "Débit", fontsize=9)
+    page2.insert_text((516, 124), "Crédit", fontsize=9)
+    page2.insert_text((516, 225), "1 224,56", fontsize=9)
+    page2.insert_text((68, 225.4), "SOLDE CREDITEUR AU 02.12.2026", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
+
+
 def build_solde_before_movement_pdf() -> bytes:
     """SOLDE line followed by first movement — opening must not borrow movement amount."""
     doc = pymupdf.open()

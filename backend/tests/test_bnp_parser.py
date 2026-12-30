@@ -7,6 +7,7 @@ from tests.fixtures.pdf.synthetic_bnp_builder import (
     build_far_wrapped_description_pdf,
     build_known_totals_pdf,
     build_solde_before_movement_pdf,
+    build_split_thousand_credit_pdf,
 )
 
 
@@ -44,6 +45,19 @@ def test_far_wrapped_description_is_captured() -> None:
     assert len(result.rows) == 1
     assert result.rows[0].valid
     assert "SYNTHETIC WRAPPED" in (result.rows[0].description_original or "")
+
+
+def test_split_thousand_group_in_credit_column_reconciles() -> None:
+    doc = open_pdf_document(build_split_thousand_credit_pdf())
+    try:
+        result = parse_bnp_statement([doc[0], doc[1]])
+    finally:
+        doc.close()
+    assert len(result.rows) == 1
+    assert result.rows[0].amount == Decimal("1234.56")
+    assert result.reconciliation.opening_balance == Decimal("-10.00")
+    assert result.reconciliation.closing_balance == Decimal("1224.56")
+    assert result.reconciliation.balances_reconcile is True
 
 
 def test_opening_balance_not_taken_from_first_movement_line() -> None:
