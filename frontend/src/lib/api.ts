@@ -425,6 +425,37 @@ export function applyRecategorize(): Promise<RecategorizeResponse> {
   return request<RecategorizeResponse>("/transactions/recategorize", { method: "POST" });
 }
 
+export type DescriptionRepairCandidate = {
+  transaction_id: string;
+  import_batch_id: string;
+  source_row_number: number;
+  transaction_date: string;
+  amount: string;
+  current_description: string;
+  repaired_description: string;
+};
+
+export type DescriptionRepairResponse = {
+  candidate_count: number;
+  changed_count: number;
+  unchanged_count: number;
+  unmatched_count: number;
+  applied: boolean;
+  candidates: DescriptionRepairCandidate[];
+};
+
+export function previewDescriptionRepair(): Promise<DescriptionRepairResponse> {
+  return request<DescriptionRepairResponse>("/transactions/description-repair");
+}
+
+export function applyDescriptionRepair(): Promise<DescriptionRepairResponse> {
+  return request<DescriptionRepairResponse>("/transactions/description-repair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
 export function updateTransactionCategory(
   transactionId: string,
   update: { category_id?: string | null; clear_category?: boolean; save_rule?: boolean },

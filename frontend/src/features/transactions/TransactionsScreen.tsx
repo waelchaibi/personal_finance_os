@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 
 import {
+  applyDescriptionRepair,
   applyRecategorize,
   getAccounts,
   getCategories,
   getTransactions,
+  previewDescriptionRepair,
   previewRecategorize,
   updateTransactionCategory,
   type AccountResponse,
   type CategoryResponse,
+  type DescriptionRepairResponse,
   type RecategorizeResponse,
   type TransactionResponse,
 } from "../../lib/api";
@@ -27,6 +30,7 @@ export default function TransactionsScreen() {
   const [accountId, setAccountId] = useState<string>("");
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [recategorize, setRecategorize] = useState<RecategorizeResponse | null>(null);
+  const [repair, setRepair] = useState<DescriptionRepairResponse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   async function load() {
@@ -76,6 +80,39 @@ export default function TransactionsScreen() {
     }
   }
 
+  async function onPreviewRepair() {
+    try {
+      setRepair(await previewDescriptionRepair());
+      setMessage(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not preview description repair");
+    }
+  }
+
+  async function onApplyRepair() {
+    if (!repair || repair.applied) {
+      setMessage("Preview description repair before applying it.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Rewrite committed PDF descriptions from the stored file? Amounts, dates, accounts, and categories stay unchanged.",
+      )
+    ) {
+      return;
+    }
+    try {
+      const result = await applyDescriptionRepair();
+      setRepair(result);
+      setMessage(
+        `Repaired ${result.changed_count} descriptions. Unchanged ${result.unchanged_count}. Unmatched ${result.unmatched_count}.`,
+      );
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not repair descriptions");
+    }
+  }
+
   async function onApplyRecategorize() {
     try {
       const result = await applyRecategorize();
@@ -95,7 +132,7 @@ export default function TransactionsScreen() {
         <div>
           <h2 className="text-lg font-medium">Transactions</h2>
           <p className="mt-1 text-sm text-stone-600">
-            Original descriptions stay unchanged. This is not a live bank feed.
+            Confirmed description repair can rewrite mixed PDF descriptions. This is not a live bank feed.
           </p>
         </div>
         <label className="text-sm text-stone-600">
@@ -134,7 +171,29 @@ export default function TransactionsScreen() {
         >
           Apply recategorize
         </button>
+        <button
+          className="rounded-md border border-stone-300 px-3 py-2 text-sm"
+          data-testid="description-repair-preview"
+          type="button"
+          onClick={() => void onPreviewRepair()}
+        >
+          Preview description repair
+        </button>
+        <button
+          className="rounded-md bg-stone-900 px-3 py-2 text-sm text-white"
+          data-testid="description-repair-apply"
+          type="button"
+          onClick={() => void onApplyRepair()}
+        >
+          Apply description repair
+        </button>
       </div>
+      {repair && (
+        <p className="mt-2 text-sm text-stone-700" data-testid="description-repair-summary">
+          Repair candidates {repair.candidate_count}. Would change {repair.changed_count}. Unchanged{" "}
+          {repair.unchanged_count}. Unmatched {repair.unmatched_count}.
+        </p>
+      )}
       {recategorize && (
         <p className="mt-2 text-sm text-stone-700" data-testid="recategorize-summary">
           Candidates {recategorize.candidate_count}. Would categorize {recategorize.categorized_count}.

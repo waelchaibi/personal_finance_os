@@ -43,6 +43,7 @@ Use synthetic fixtures such as `backend/tests/fixtures/csv/known_signed.csv` or 
 2. Choose an existing seeded account and a CSV or PDF file.
 3. For CSV, confirm column mapping, date format, and decimal separator. For PDF, review parsed rows, source pages, warnings, and the read-only extracted text panel.
 4. Review suggested categories, override or clear them if needed, then commit. A cleared category stays Uncategorized. Saving a merchant rule is optional and applies to later imports.
+5. If a committed PDF import still has mixed descriptions from an older parser, preview description repair on Transactions, then apply it with confirmation. Repair rewrites only `description_original` and the description-based dedup fingerprint. Amounts, dates, accounts, and categories stay unchanged. Recategorize afterward if needed.
 
 Re-uploading the same file for the same account reuses the existing import and does not add transactions again. Do not commit real bank PDFs to this public repository.
 
@@ -93,4 +94,4 @@ cd backend && python -m pytest && python -m ruff check .
 cd frontend && npm ci && npm run typecheck && npm run build
 ```
 
-Phase 4 adds historical analytics and a dashboard. Deterministic categorization suggests a category from merchant and user rules, without changing original descriptions. Recategorize on Transactions updates only uncategorized imported rows and leaves seed and manual categories unchanged. Budgets, forecasts, and AI are later phases. Seeded rows and test fixtures are synthetic and are not a live bank feed.
+Phase 4 adds historical analytics and a dashboard. Deterministic categorization suggests a category from merchant and user rules. Confirmed description repair can rewrite mixed committed PDF descriptions from the stored file, with an audit row for each change. Recategorize on Transactions updates only uncategorized imported rows and leaves seed and manual categories unchanged. Budgets, forecasts, and AI are later phases. Seeded rows and test fixtures are synthetic and are not a live bank feed.
