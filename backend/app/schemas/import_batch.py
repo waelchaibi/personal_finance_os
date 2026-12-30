@@ -1,0 +1,54 @@
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.ingestion.csv.mapping import CsvMapping
+from app.schemas.import_row import ImportRowRead
+
+
+class ImportInspectionRead(BaseModel):
+    encoding: str
+    delimiter: str
+    headers: list[str]
+    sample_rows: list[list[str]]
+    row_count: int
+
+
+class ImportBatchRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    account_id: uuid.UUID
+    document_id: uuid.UUID | None
+    source_type: str
+    adapter_name: str | None
+    adapter_version: str | None
+    status: str
+    row_count: int
+    imported_count: int
+    skipped_duplicate_count: int
+    invalid_count: int
+    error_summary: str | None
+    detected_encoding: str | None
+    detected_delimiter: str | None
+    original_filename: str | None = None
+    reused: bool = False
+    inspection: ImportInspectionRead | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ImportPreviewRead(BaseModel):
+    batch: ImportBatchRead
+    rows: list[ImportRowRead]
+
+
+class ImportCommitRead(BaseModel):
+    batch: ImportBatchRead
+    imported_count: int
+    skipped_duplicate_count: int
+    transaction_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+CsvMappingRequest = CsvMapping

@@ -29,6 +29,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://finance:change-me@localhost:5432/personal_finance_os
       CORS_ORIGINS: http://localhost:5173
       LOCAL_USER_EMAIL: owner@localhost.example
+      UPLOAD_DIR: /tmp/personal_finance_os_test_uploads
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

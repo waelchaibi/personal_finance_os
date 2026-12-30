@@ -34,6 +34,32 @@ class TransactionRepository:
         )
         return self._session.scalar(statement)
 
+    def list_for_account(self, user_id: uuid.UUID, account_id: uuid.UUID) -> list[Transaction]:
+        statement = select(Transaction).where(
+            Transaction.user_id == user_id, Transaction.account_id == account_id
+        )
+        return list(self._session.scalars(statement))
+
+    def get_by_dedup_hash(
+        self, user_id: uuid.UUID, account_id: uuid.UUID, deduplication_hash: str
+    ) -> Transaction | None:
+        statement = select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.account_id == account_id,
+            Transaction.deduplication_hash == deduplication_hash,
+        )
+        return self._session.scalar(statement)
+
+    def get_by_source_reference(
+        self, user_id: uuid.UUID, account_id: uuid.UUID, source_reference: str
+    ) -> Transaction | None:
+        statement = select(Transaction).where(
+            Transaction.user_id == user_id,
+            Transaction.account_id == account_id,
+            Transaction.source_reference == source_reference,
+        )
+        return self._session.scalar(statement)
+
     def add(self, transaction: Transaction) -> Transaction:
         self._session.add(transaction)
         self._session.flush()

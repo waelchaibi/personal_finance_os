@@ -25,6 +25,8 @@ uploads/
 data/
 *.pdf
 *.PDF
+*.csv
+!backend/tests/fixtures/csv/*.csv
 
 # Logs and OS
 *.log

@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     local_user_email: str = Field(
         default="owner@localhost.example", validation_alias="LOCAL_USER_EMAIL"
     )
+    upload_dir: str = Field(default="uploads", validation_alias="UPLOAD_DIR")
+    max_upload_bytes: int = Field(default=2 * 1024 * 1024, validation_alias="MAX_UPLOAD_BYTES")
+    max_csv_rows: int = Field(default=10_000, validation_alias="MAX_CSV_ROWS")
 
     @property
     def cors_origin_list(self) -> list[str]:

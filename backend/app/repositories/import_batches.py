@@ -24,6 +24,16 @@ class ImportBatchRepository:
         )
         return self._session.scalar(statement)
 
+    def get_for_user_document(
+        self, user_id: uuid.UUID, document_id: uuid.UUID
+    ) -> ImportBatch | None:
+        statement = (
+            select(ImportBatch)
+            .where(ImportBatch.user_id == user_id, ImportBatch.document_id == document_id)
+            .order_by(ImportBatch.created_at.desc(), ImportBatch.id.asc())
+        )
+        return self._session.scalars(statement).first()
+
     def add(self, batch: ImportBatch) -> ImportBatch:
         self._session.add(batch)
         self._session.flush()
