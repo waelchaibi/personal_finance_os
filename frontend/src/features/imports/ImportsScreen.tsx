@@ -9,6 +9,7 @@ import {
   getImports,
   updateImportRow,
   uploadCsv,
+  uploadPdf,
   type AccountResponse,
   type CategoryResponse,
   type CsvMappingRequest,
@@ -88,31 +89,43 @@ export default function ImportsScreen() {
   async function onUpload(event: FormEvent) {
     event.preventDefault();
     if (!file || !accountId) {
-      setError("Choose an account and a CSV file");
+      setError("Choose an account and a CSV or PDF file");
       return;
     }
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const uploaded = await uploadCsv(accountId, file);
-      setBatch(uploaded);
-      setRows([]);
-      setMapping({
-        ...emptyMapping,
-        transaction_date: uploaded.inspection?.headers[0] ?? "",
-        description: uploaded.inspection?.headers[1] ?? "",
-        amount: uploaded.inspection?.headers[2] ?? "",
-      });
-      setMessage(
-        uploaded.reused
-          ? "This file was already imported for the selected account."
-          : "CSV inspected. Confirm the column mapping, date format, and decimal separator.",
-      );
-      if (uploaded.status !== "uploaded") {
-        const preview = await getImportPreview(uploaded.id);
+      const isPdf = file.name.toLowerCase().endsWith(".pdf");
+      if (isPdf) {
+        const preview = await uploadPdf(accountId, file);
         setBatch(preview.batch);
         setRows(preview.rows);
+        setMessage(
+          preview.batch.reused
+            ? "This PDF was already imported for the selected account."
+            : "PDF parsed. Review page references, warnings, and extracted text before commit.",
+        );
+      } else {
+        const uploaded = await uploadCsv(accountId, file);
+        setBatch(uploaded);
+        setRows([]);
+        setMapping({
+          ...emptyMapping,
+          transaction_date: uploaded.inspection?.headers[0] ?? "",
+          description: uploaded.inspection?.headers[1] ?? "",
+          amount: uploaded.inspection?.headers[2] ?? "",
+        });
+        setMessage(
+          uploaded.reused
+            ? "This file was already imported for the selected account."
+            : "CSV inspected. Confirm the column mapping, date format, and decimal separator.",
+        );
+        if (uploaded.status !== "uploaded") {
+          const preview = await getImportPreview(uploaded.id);
+          setBatch(preview.batch);
+          setRows(preview.rows);
+        }
       }
       await refreshHistory();
     } catch (caught) {
@@ -235,7 +248,7 @@ export default function ImportsScreen() {
     <section className="rounded-xl border border-stone-300 bg-white p-6 shadow-sm">
       <h2 className="text-lg font-medium">Imports</h2>
       <p className="mt-1 text-sm text-stone-600">
-        Manual CSV import. This is not a live bank feed. PDF statements stay in Phase 3.
+        Manual CSV and PDF import. This is not a live bank feed.
       </p>
 
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={onUpload}>
@@ -255,12 +268,12 @@ export default function ImportsScreen() {
           </select>
         </label>
         <label className="text-sm text-stone-600">
-          CSV file
+          Statement file (CSV or PDF)
           <input
             className="mt-1 block w-full text-sm"
             data-testid="import-file"
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.pdf,application/pdf"
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           />
         </label>
@@ -270,9 +283,30 @@ export default function ImportsScreen() {
           disabled={busy}
           type="submit"
         >
-          Inspect CSV
+          Upload statement
         </button>
       </form>
+
+      {batch?.pdf_context && (
+        <div className="mt-6" data-testid="import-pdf-context">
+          <h3 className="font-medium">Extracted PDF text</h3>
+          <p className="mt-1 text-sm text-stone-600">
+            Read-only reference when the layout needs review. Do not edit here; correct rows in
+            the preview table.
+          </p>
+          {batch.pdf_context.reconciliation && (
+            <p className="mt-2 text-sm text-stone-700">
+              Movements total: {batch.pdf_context.reconciliation.movements_total ?? "—"}
+              {batch.pdf_context.reconciliation.balances_reconcile === false && (
+                <span className="ml-2 text-amber-800">Balance mismatch flagged</span>
+              )}
+            </p>
+          )}
+          <pre className="mt-3 max-h-48 overflow-auto rounded-md border border-stone-200 bg-stone-50 p-3 text-xs text-stone-800">
+            {batch.pdf_context.extracted_text.slice(0, 8000)}
+          </pre>
+        </div>
+      )}
 
       {batch?.inspection && (
         <div className="mt-6" data-testid="import-inspection">
@@ -420,6 +454,9 @@ export default function ImportsScreen() {
               <thead className="border-b border-stone-200 text-stone-500">
                 <tr>
                   <th className="py-2 pr-3 font-medium">Row</th>
+                  {batch?.source_type === "pdf" && (
+                    <th className="py-2 pr-3 font-medium">Page</th>
+                  )}
                   <th className="py-2 pr-3 font-medium">Date</th>
                   <th className="py-2 pr-3 font-medium">Description</th>
                   <th className="py-2 pr-3 font-medium">Amount</th>
@@ -433,6 +470,9 @@ export default function ImportsScreen() {
                 {rows.map((row) => (
                   <tr key={row.id} className="border-b border-stone-100 align-top">
                     <td className="py-2 pr-3">{row.source_row_number}</td>
+                    {batch?.source_type === "pdf" && (
+                      <td className="py-2 pr-3">{row.source_page ?? "—"}</td>
+                    )}
                     <td className="py-2 pr-3 whitespace-nowrap">{row.transaction_date ?? "—"}</td>
                     <td className="py-2 pr-3">{row.description_original ?? "—"}</td>
                     <td className="py-2 pr-3 font-mono" data-testid="import-preview-amount">

@@ -1,6 +1,6 @@
 # Personal Finance OS
 
-Private financial operating system. This repository currently contains the Phase 0 foundation, the Phase 1 ledger, and Phase 2 generic CSV import: inspection, guided mapping, preview, validation, deduplication, and import history.
+Private financial operating system. This repository currently contains the Phase 0 foundation, the Phase 1 ledger, Phase 2 generic CSV import, and Phase 3 PDF statement import with a sample-driven BNP Paribas adapter.
 
 Product requirements and architecture live in the context pack. Do not move or edit those files unless a decision changes:
 
@@ -34,16 +34,16 @@ The browser calls the backend at `http://localhost:8000`. Ledger reads and impor
 
 If host ports 5432, 8000, or 5173 are already in use, keep using a local uncommitted Compose override. Do not commit that override.
 
-## CSV import
+## Statement import (CSV and PDF)
 
-Phase 2 accepts CSV only. Use a synthetic fixture such as `backend/tests/fixtures/csv/known_signed.csv`:
+Use synthetic fixtures such as `backend/tests/fixtures/csv/known_signed.csv` or the generated PDF builder under `backend/tests/fixtures/pdf/`.
 
 1. Open Imports.
-2. Choose an existing seeded account and the CSV file.
-3. Confirm column mapping, date format, and decimal separator.
-4. Review the preview, assign categories if needed, then commit.
+2. Choose an existing seeded account and a CSV or PDF file.
+3. For CSV, confirm column mapping, date format, and decimal separator. For PDF, review parsed rows, source pages, warnings, and the read-only extracted text panel.
+4. Assign categories if needed, then commit.
 
-Re-uploading the same file for the same account reuses the existing import and does not add transactions again. PDF uploads are rejected. PDF statement parsing is Phase 3.
+Re-uploading the same file for the same account reuses the existing import and does not add transactions again. Do not commit real bank PDFs to this public repository.
 
 ## Migrations
 
@@ -60,4 +60,4 @@ cd backend && python -m pytest && python -m ruff check .
 cd frontend && npm ci && npm run typecheck && npm run build
 ```
 
-Phase 2 does not include PDF parsing, a BNP adapter, analytics, budgets, or AI. Seeded rows and CSV fixtures are synthetic and are not a live bank feed.
+Phase 3 adds local PDF text extraction with OCR fallback, BNP layout parsing, and preview provenance. Analytics, budgets, and AI are later phases. Seeded rows and test fixtures are synthetic and are not a live bank feed.

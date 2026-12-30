@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -32,3 +33,14 @@ class NormalizedTransaction:
     source_reference: str | None
     warnings: list[str]
     valid: bool
+    source_page: int | None = None
+    source_snippet: str | None = None
+    extraction_quality: str | None = None
+
+
+@dataclass(frozen=True)
+class PdfAdapterParseResult:
+    rows: list[NormalizedTransaction]
+    confidence: Decimal
+    adapter_warnings: list[str]
+    reconciliation: Any | None = None

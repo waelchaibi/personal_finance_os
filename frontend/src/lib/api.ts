@@ -38,6 +38,19 @@ export type TransactionResponse = {
   status: string;
 };
 
+export type ImportPdfReconciliation = {
+  opening_balance: string | null;
+  closing_balance: string | null;
+  movements_total: string | null;
+  balances_reconcile: boolean | null;
+  warnings: string[];
+};
+
+export type ImportPdfContext = {
+  extracted_text: string;
+  reconciliation: ImportPdfReconciliation | null;
+};
+
 export type ImportInspection = {
   encoding: string;
   delimiter: string;
@@ -63,6 +76,7 @@ export type ImportBatchResponse = {
   original_filename: string | null;
   reused: boolean;
   inspection: ImportInspection | null;
+  pdf_context: ImportPdfContext | null;
   created_at: string;
 };
 
@@ -82,6 +96,9 @@ export type ImportRowResponse = {
   duplicate_status: string;
   similar_transaction_id: string | null;
   review_status: string;
+  source_page: number | null;
+  source_snippet: string | null;
+  extraction_quality: string | null;
 };
 
 export type ImportPreviewResponse = {
@@ -158,6 +175,13 @@ export function uploadCsv(accountId: string, file: File): Promise<ImportBatchRes
   body.append("account_id", accountId);
   body.append("file", file);
   return request<ImportBatchResponse>("/imports/csv", { method: "POST", body });
+}
+
+export function uploadPdf(accountId: string, file: File): Promise<ImportPreviewResponse> {
+  const body = new FormData();
+  body.append("account_id", accountId);
+  body.append("file", file);
+  return request<ImportPreviewResponse>("/imports/pdf", { method: "POST", body });
 }
 
 export function applyImportMapping(

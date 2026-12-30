@@ -82,7 +82,7 @@ def test_invalid_rows_are_reported_and_block_commit(client) -> None:
     assert all(row["description_original"] != "SYNTHETIC VALID AFTER INVALID" for row in after)
 
 
-def test_pdf_upload_is_rejected_without_ledger_write(client) -> None:
+def test_pdf_upload_is_rejected_on_csv_route_without_ledger_write(client) -> None:
     before = len(client.get("/transactions").json())
     response = client.post(
         "/imports/csv",

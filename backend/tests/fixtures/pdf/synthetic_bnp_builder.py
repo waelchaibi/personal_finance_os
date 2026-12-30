@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import pymupdf
+
+SYNTHETIC_INSTITUTION = "SYNTHETIC BNP PARIBAS FIXTURE"
+TRANSACTION_A = ("01.12", "SYNTHETIC PDF ROW ALPHA", "01.12", "3,50")
+TRANSACTION_B = ("15.12", "SYNTHETIC PDF ROW BETA", "15.12", "120,00")
+
+
+def build_known_totals_pdf() -> bytes:
+    """BNP-style positioned text with two movements: -3.50 and +120.00 (total 116.50)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page.insert_text((50, 55), "RELEVE SYNTHETIQUE 01.12.2026", fontsize=9)
+    page.insert_text((28, 124), "Date", fontsize=9)
+    page.insert_text((68, 124), "Nature", fontsize=9)
+    page.insert_text((307, 124), "Valeur", fontsize=9)
+    page.insert_text((420, 124), "Débit", fontsize=9)
+    page.insert_text((516, 124), "Crédit", fontsize=9)
+    y = 145
+    page.insert_text((28, y), TRANSACTION_A[0], fontsize=9)
+    page.insert_text((68, y), TRANSACTION_A[1], fontsize=9)
+    page.insert_text((307, y), TRANSACTION_A[2], fontsize=9)
+    page.insert_text((420, y), TRANSACTION_A[3], fontsize=9)
+    y = 170
+    page.insert_text((28, y), TRANSACTION_B[0], fontsize=9)
+    page.insert_text((68, y), TRANSACTION_B[1], fontsize=9)
+    page.insert_text((307, y), TRANSACTION_B[2], fontsize=9)
+    page.insert_text((516, y), TRANSACTION_B[3], fontsize=9)
+    page.insert_text((68, 363), "SOLDE CREDITEUR AU 30.12.2026", fontsize=9)
+    page.insert_text((516, 363), "116,50", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
+
+
+def build_empty_text_pdf() -> bytes:
+    doc = pymupdf.open()
+    doc.new_page()
+    payload = doc.tobytes()
+    doc.close()
+    return payload

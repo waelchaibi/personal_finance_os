@@ -1,0 +1,279 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+import pymupdf
+
+from app.core.money import as_money
+from app.ingestion.pdf.layout import (
+    CRED_MIN,
+    DATE_LEFT,
+    DEB_MAX,
+    DEB_MIN,
+    NATURE_MAX,
+    NATURE_MIN,
+    VAL_MAX,
+    VAL_MIN,
+    cluster_rows,
+    words_from_page,
+)
+
+DATE_TOKEN = re.compile(r"^(\d{2})\.(\d{2})(?:\.(\d{4}))?$")
+AMOUNT_TOKEN = re.compile(r"^(\d[\d\s]*),(\d{2})$")
+FULL_DATE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
+
+
+@dataclass(frozen=True)
+class ReconciliationSummary:
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    movements_total: Decimal
+    balances_reconcile: bool | None
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
+class BnpParsedRow:
+    source_row_number: int
+    source_page: int
+    source_snippet: str
+    transaction_date: date | None
+    booking_date: date | None
+    description_original: str | None
+    amount: Decimal | None
+    warnings: list[str]
+    valid: bool
+
+
+@dataclass(frozen=True)
+class BnpParseResult:
+    rows: list[BnpParsedRow]
+    reconciliation: ReconciliationSummary
+    default_year: int
+    parse_warnings: list[str]
+
+
+def _parse_amount(token: str) -> Decimal | None:
+    match = AMOUNT_TOKEN.match(token.replace("\u00a0", " "))
+    if match is None:
+        return None
+    return as_money(match.group(1).replace(" ", "") + "." + match.group(2))
+
+
+def _parse_date_token(token: str, default_year: int) -> date | None:
+    match = DATE_TOKEN.match(token)
+    if match is None:
+        return None
+    year = int(match.group(3)) if match.group(3) else default_year
+    return date(year, int(match.group(2)), int(match.group(1)))
+
+
+def infer_default_year(pages: list[pymupdf.Page]) -> int:
+    for page in pages:
+        match = FULL_DATE.search(page.get_text("text"))
+        if match is not None:
+            return int(match.group(3))
+    return date.today().year
+
+
+def _find_header_y(page: pymupdf.Page) -> float | None:
+    for row in cluster_rows(words_from_page(page)):
+        texts = [word.text for word in row.words]
+        if any(re.search(r"D[ÉE]BIT", text, re.IGNORECASE) for text in texts) and any(
+            re.search(r"CR[ÉE]DIT", text, re.IGNORECASE) for text in texts
+        ):
+            if any(DEB_MIN < word.x0 < DEB_MAX + 20 for word in row.words):
+                return row.y
+    return None
+
+
+def _snippet(words: list[str], limit: int = 200) -> str:
+    joined = " ".join(part for part in words if part).strip()
+    return joined[:limit]
+
+
+def _row_amount(words: list) -> tuple[Decimal | None, list[str]]:
+    warnings: list[str] = []
+    debit_tokens = [
+        word.text
+        for word in words
+        if DEB_MIN < word.x0 < DEB_MAX and AMOUNT_TOKEN.match(word.text.replace("\u00a0", " "))
+    ]
+    credit_tokens = [
+        word.text
+        for word in words
+        if word.x0 > CRED_MIN and AMOUNT_TOKEN.match(word.text.replace("\u00a0", " "))
+    ]
+    if debit_tokens and credit_tokens:
+        warnings.append("Both debit and credit amounts present on one line")
+        return None, warnings
+    if debit_tokens:
+        amount = _parse_amount(debit_tokens[0])
+        return -amount if amount is not None else None, warnings
+    if credit_tokens:
+        amount = _parse_amount(credit_tokens[0])
+        return amount, warnings
+    warnings.append("Missing debit/credit amount")
+    return None, warnings
+
+
+def _parse_transactions_on_page(
+    page: pymupdf.Page, page_number: int, default_year: int, start_index: int
+) -> tuple[list[BnpParsedRow], int]:
+    header_y = _find_header_y(page)
+    if header_y is None:
+        return [], start_index
+    rows_by_y = {row.y: row for row in cluster_rows(words_from_page(page))}
+    sorted_ys = sorted(y for y in rows_by_y if y > header_y)
+    parsed: list[BnpParsedRow] = []
+    index = start_index
+    cursor = 0
+    while cursor < len(sorted_ys):
+        y = sorted_ys[cursor]
+        row = rows_by_y[y]
+        op_date_words = [
+            word for word in row.words if word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text)
+        ]
+        if not op_date_words:
+            cursor += 1
+            continue
+        amount, amount_warnings = _row_amount(row.words)
+        value_words = [
+            word.text
+            for word in row.words
+            if VAL_MIN < word.x0 < VAL_MAX and DATE_TOKEN.match(word.text)
+        ]
+        nature_parts = [
+            word.text for word in row.words if NATURE_MIN < word.x0 < NATURE_MAX
+        ]
+        scan = cursor + 1
+        while scan < len(sorted_ys):
+            y_next = sorted_ys[scan]
+            if y_next - y > 30:
+                break
+            next_row = rows_by_y[y_next]
+            if any(word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text) for word in next_row.words):
+                break
+            has_debit = any(
+                DEB_MIN < word.x0 < DEB_MAX and AMOUNT_TOKEN.match(word.text)
+                for word in next_row.words
+            )
+            if has_debit:
+                break
+            if any(word.x0 > CRED_MIN and AMOUNT_TOKEN.match(word.text) for word in next_row.words):
+                break
+            nature_parts.extend(
+                word.text for word in next_row.words if NATURE_MIN < word.x0 < NATURE_MAX
+            )
+            scan += 1
+        transaction_date = _parse_date_token(op_date_words[0].text, default_year)
+        booking_date = _parse_date_token(value_words[0], default_year) if value_words else None
+        description = " ".join(part for part in nature_parts if part).strip() or None
+        warnings = list(amount_warnings)
+        if transaction_date is None:
+            warnings.append("Could not parse transaction date")
+        if not description:
+            warnings.append("Missing description")
+        valid = transaction_date is not None and description is not None and amount is not None
+        if amount is None and "Missing debit/credit amount" not in warnings:
+            warnings.append("Missing debit/credit amount")
+        parsed.append(
+            BnpParsedRow(
+                source_row_number=index,
+                source_page=page_number,
+                source_snippet=_snippet([op_date_words[0].text, description or "", str(amount)]),
+                transaction_date=transaction_date,
+                booking_date=booking_date,
+                description_original=description,
+                amount=amount,
+                warnings=warnings,
+                valid=valid,
+            )
+        )
+        index += 1
+        cursor = scan
+    return parsed, index
+
+
+def _amount_from_words(words: list, *, debitor: bool) -> Decimal | None:
+    for word in words:
+        if not AMOUNT_TOKEN.match(word.text.replace("\u00a0", " ")):
+            continue
+        amount = _parse_amount(word.text)
+        if amount is None:
+            continue
+        if debitor:
+            return -amount
+        return amount
+    return None
+
+
+def _balance_from_solde_line(page: pymupdf.Page) -> Decimal | None:
+    clustered = cluster_rows(words_from_page(page))
+    for index, row in enumerate(clustered):
+        texts = " ".join(word.text for word in row.words).upper()
+        if "SOLDE" not in texts:
+            continue
+        debitor = "DEBIT" in texts or "DEBITEUR" in texts
+        creditor = "CREDIT" in texts or "CREDITEUR" in texts
+        amount = _amount_from_words(row.words, debitor=debitor and not creditor)
+        if amount is not None:
+            return amount
+        for follow in clustered[index + 1 : index + 4]:
+            column_words = [
+                word
+                for word in follow.words
+                if DEB_MIN < word.x0 < DEB_MAX or word.x0 > CRED_MIN
+            ]
+            amount = _amount_from_words(column_words, debitor=debitor and not creditor)
+            if amount is not None:
+                return amount
+            amount = _amount_from_words(follow.words, debitor=debitor and not creditor)
+            if amount is not None:
+                return amount
+    return None
+
+
+def parse_bnp_statement(pages: list[pymupdf.Page]) -> BnpParseResult:
+    default_year = infer_default_year(pages)
+    all_rows: list[BnpParsedRow] = []
+    row_index = 1
+    for page_number, page in enumerate(pages, start=1):
+        page_rows, row_index = _parse_transactions_on_page(
+            page, page_number, default_year, row_index
+        )
+        all_rows.extend(page_rows)
+    movements_total = sum(
+        (row.amount for row in all_rows if row.amount is not None), Decimal("0.00")
+    )
+    opening = _balance_from_solde_line(pages[0]) if pages else None
+    closing = _balance_from_solde_line(pages[-1]) if pages else None
+    recon_warnings: list[str] = []
+    balances_reconcile: bool | None = None
+    if opening is not None and closing is not None:
+        expected = opening + movements_total
+        balances_reconcile = expected == closing
+        if not balances_reconcile:
+            recon_warnings.append(
+                "Opening balance plus movements does not equal closing balance on the statement"
+            )
+    elif opening is None or closing is None:
+        recon_warnings.append("Statement balances were not fully detected for reconciliation")
+    parse_warnings: list[str] = []
+    if not all_rows:
+        parse_warnings.append("No transaction rows were parsed from this PDF layout")
+    return BnpParseResult(
+        rows=all_rows,
+        reconciliation=ReconciliationSummary(
+            opening_balance=opening,
+            closing_balance=closing,
+            movements_total=movements_total,
+            balances_reconcile=balances_reconcile,
+            warnings=recon_warnings,
+        ),
+        default_year=default_year,
+        parse_warnings=parse_warnings,
+    )
