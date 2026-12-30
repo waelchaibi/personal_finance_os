@@ -13,6 +13,9 @@ class Settings(BaseSettings):
 
     database_url: str = Field(validation_alias="DATABASE_URL")
     cors_origins: str = Field(default="http://localhost:5173", validation_alias="CORS_ORIGINS")
+    local_user_email: str = Field(
+        default="owner@localhost.example", validation_alias="LOCAL_USER_EMAIL"
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:
