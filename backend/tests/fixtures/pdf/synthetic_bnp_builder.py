@@ -130,3 +130,49 @@ def build_solde_before_movement_pdf() -> bytes:
     payload = doc.tobytes()
     doc.close()
     return payload
+
+
+def _bnp_header(page: pymupdf.Page) -> None:
+    page.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page.insert_text((50, 55), "RELEVE SYNTHETIQUE 01.12.2026", fontsize=9)
+    page.insert_text((28, 124), "Date", fontsize=9)
+    page.insert_text((68, 124), "Nature", fontsize=9)
+    page.insert_text((307, 124), "Valeur", fontsize=9)
+    page.insert_text((420, 124), "Débit", fontsize=9)
+    page.insert_text((516, 124), "Crédit", fontsize=9)
+
+
+def build_neighbour_libelle_pdf() -> bytes:
+    """Two movements whose libellé sits just above each date row, with wrap lines."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    _bnp_header(page)
+    page.insert_text((68, 144.8), "FACTURE CARTE DU 021226 SYNTHMARKET", fontsize=9)
+    page.insert_text((28, 145.1), "02.12", fontsize=9)
+    page.insert_text((307, 145.1), "02.12", fontsize=9)
+    page.insert_text((420, 145.1), "9,99", fontsize=9)
+    page.insert_text((68, 155.6), "SYNTHMARKET PARIS", fontsize=9)
+    page.insert_text((68, 169.8), "FACTURE CARTE DU 031226 SYNTHCAFE", fontsize=9)
+    page.insert_text((28, 170.1), "03.12", fontsize=9)
+    page.insert_text((307, 170.1), "03.12", fontsize=9)
+    page.insert_text((420, 170.1), "4,50", fontsize=9)
+    page.insert_text((68, 180.6), "SYNTHCAFE PARIS", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
+
+
+def build_page_tail_after_last_movement_pdf() -> bytes:
+    """Last near-libellé movement must not absorb a distant footer nature line."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    _bnp_header(page)
+    page.insert_text((68, 144.8), "FACTURE CARTE DU 021226 SYNTHMARKET", fontsize=9)
+    page.insert_text((28, 145.1), "02.12", fontsize=9)
+    page.insert_text((307, 145.1), "02.12", fontsize=9)
+    page.insert_text((420, 145.1), "9,99", fontsize=9)
+    page.insert_text((68, 155.6), "SYNTHMARKET PARIS", fontsize=9)
+    page.insert_text((68, 330.0), "SYNTHETIC PAGE TAIL NOTICE", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload

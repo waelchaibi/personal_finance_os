@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -24,5 +25,13 @@ class TransactionRead(BaseModel):
     transfer_group_id: uuid.UUID | None
     status: str
     source_reference: str | None
+    categorization_source: str | None
+    categorization_confidence: Decimal | None
     created_at: datetime
     updated_at: datetime
+
+
+class TransactionCategoryUpdate(BaseModel):
+    category_id: uuid.UUID | None = None
+    clear_category: bool = False
+    save_rule: bool = False

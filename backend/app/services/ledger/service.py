@@ -12,11 +12,16 @@ from app.repositories.transactions import TransactionRepository
 
 class LedgerService:
     def __init__(self, session: Session) -> None:
+        self._session = session
         self._accounts = AccountRepository(session)
         self._categories = CategoryRepository(session)
         self._transactions = TransactionRepository(session)
 
     def list_categories(self, user_id: uuid.UUID) -> list[Category]:
+        from app.services.categorization.service import CategorizationService
+
+        CategorizationService(self._session).ensure_starter_categories(user_id)
+        self._session.commit()
         return self._categories.list_for_user(user_id)
 
     def get_owned_account(self, user_id: uuid.UUID, account_id: uuid.UUID) -> Account | None:

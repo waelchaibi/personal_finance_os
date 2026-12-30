@@ -170,7 +170,7 @@ export default function ImportsScreen() {
     }
   }
 
-  async function onCategory(row: ImportRowResponse, categoryId: string) {
+  async function onCategory(row: ImportRowResponse, categoryId: string, saveRule = false) {
     if (!batch) {
       return;
     }
@@ -178,6 +178,7 @@ export default function ImportsScreen() {
       const updated = await updateImportRow(batch.id, row.id, {
         category_id: categoryId || null,
         clear_category: categoryId === "",
+        save_rule: saveRule && categoryId !== "",
       });
       setRows((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (caught) {
@@ -459,6 +460,7 @@ export default function ImportsScreen() {
                   )}
                   <th className="py-2 pr-3 font-medium">Date</th>
                   <th className="py-2 pr-3 font-medium">Description</th>
+                  <th className="py-2 pr-3 font-medium">Merchant</th>
                   <th className="py-2 pr-3 font-medium">Amount</th>
                   <th className="py-2 pr-3 font-medium">Currency</th>
                   <th className="py-2 pr-3 font-medium">Category</th>
@@ -475,6 +477,9 @@ export default function ImportsScreen() {
                     )}
                     <td className="py-2 pr-3 whitespace-nowrap">{row.transaction_date ?? "—"}</td>
                     <td className="py-2 pr-3">{row.description_original ?? "—"}</td>
+                    <td className="py-2 pr-3" data-testid="import-preview-merchant">
+                      {row.merchant_normalized ?? "—"}
+                    </td>
                     <td className="py-2 pr-3 font-mono" data-testid="import-preview-amount">
                       {row.amount ?? "—"}
                     </td>
@@ -482,6 +487,7 @@ export default function ImportsScreen() {
                     <td className="py-2 pr-3">
                       <select
                         className="rounded-md border border-stone-300 bg-white px-2 py-1"
+                        data-testid="import-preview-category"
                         value={row.category_id ?? ""}
                         disabled={batch?.status === "committed"}
                         onChange={(event) => void onCategory(row, event.target.value)}
@@ -493,6 +499,23 @@ export default function ImportsScreen() {
                           </option>
                         ))}
                       </select>
+                      {row.categorization_source && (
+                        <div className="mt-1 text-xs text-stone-500">
+                          {row.categorization_source}
+                          {row.categorization_confidence
+                            ? ` · ${row.categorization_confidence}`
+                            : ""}
+                        </div>
+                      )}
+                      {batch?.status !== "committed" && row.category_id && (
+                        <button
+                          className="mt-1 block text-xs underline"
+                          type="button"
+                          onClick={() => void onCategory(row, row.category_id ?? "", true)}
+                        >
+                          Save rule for this merchant
+                        </button>
+                      )}
                       {row.category_id && (
                         <span className="sr-only">{categoryNames.get(row.category_id)}</span>
                       )}

@@ -36,6 +36,8 @@ from app.schemas.import_batch import (
     ImportPdfReconciliationRead,
 )
 from app.schemas.import_row import ImportRowRead, ImportRowUpdate
+from app.services.categorization.confidence import MANUAL_CONFIDENCE
+from app.services.categorization.service import CategorizationService
 
 
 class ImportError(ValueError):
@@ -60,6 +62,7 @@ class ImportService:
         self._batches = ImportBatchRepository(session)
         self._rows = ImportRowRepository(session)
         self._transactions = TransactionRepository(session)
+        self._categorization = CategorizationService(session)
         self._settings = get_settings()
 
     def list_batches(self, user_id: uuid.UUID) -> list[ImportBatchRead]:
@@ -366,11 +369,24 @@ class ImportService:
             row.currency = update.currency.upper()
         if update.clear_category:
             row.category_id = None
+            row.categorization_source = "manual"
+            row.categorization_confidence = MANUAL_CONFIDENCE
         elif update.category_id is not None:
             category = self._categories.get_for_user(user.id, update.category_id)
             if category is None:
                 raise ImportError("Category not found", status_code=404)
             row.category_id = category.id
+            row.categorization_source = "manual"
+            row.categorization_confidence = MANUAL_CONFIDENCE
+            if update.save_rule:
+                pattern = row.merchant_normalized or row.description_original or ""
+                self._categorization.save_rule(
+                    user,
+                    category_id=category.id,
+                    pattern=pattern,
+                    match_field="merchant" if row.merchant_normalized else "description",
+                    match_type="contains",
+                )
         if update.review_status is not None:
             if update.review_status not in {"pending", "accepted", "excluded"}:
                 raise ImportError("Unsupported review status")
@@ -485,6 +501,7 @@ class ImportService:
                     currency=row.currency,
                     transaction_type=transaction_type,
                     category_id=row.category_id,
+                    merchant_normalized=row.merchant_normalized,
                     is_internal_transfer=False,
                     status="posted",
                     source_reference=row.source_reference
@@ -494,8 +511,16 @@ class ImportService:
                         else f"csv:{batch.id}:{row.source_row_number}"
                     ),
                     deduplication_hash=dedup_hash,
-                    categorization_source="manual" if row.category_id else None,
-                    categorization_confidence=Decimal("1.0000") if row.category_id else None,
+                    categorization_source=(
+                        row.categorization_source
+                        if row.categorization_source
+                        else ("manual" if row.category_id else None)
+                    ),
+                    categorization_confidence=(
+                        row.categorization_confidence
+                        if row.categorization_confidence is not None
+                        else (MANUAL_CONFIDENCE if row.category_id else None)
+                    ),
                 )
             )
             imported_ids.append(transaction.id)
@@ -588,6 +613,27 @@ class ImportService:
                         warnings.append("Similar transaction needs review")
             if not normalized.valid:
                 invalid_count += 1
+            merchant = None
+            category_id = None
+            categorization_source = None
+            categorization_confidence = None
+            if normalized.description_original:
+                suggestion = self._categorization.suggest(
+                    user.id,
+                    description_original=normalized.description_original,
+                    amount=normalized.amount,
+                    source_type=source_type,
+                    extraction_quality=normalized.extraction_quality
+                    or ("high" if source_type == "csv" else None),
+                )
+                (
+                    category_id,
+                    categorization_source,
+                    categorization_confidence,
+                    merchant,
+                ) = self._categorization.apply_suggestion_fields(suggestion)
+                if suggestion.warning:
+                    warnings.append(suggestion.warning)
             self._rows.add(
                 ImportRow(
                     user_id=user.id,
@@ -600,6 +646,10 @@ class ImportService:
                     amount=normalized.amount,
                     currency=normalized.currency,
                     source_reference=normalized.source_reference,
+                    category_id=category_id,
+                    merchant_normalized=merchant,
+                    categorization_source=categorization_source,
+                    categorization_confidence=categorization_confidence,
                     warnings=json.dumps(warnings),
                     duplicate_status=duplicate_status,
                     similar_transaction_id=similar_id,
@@ -743,6 +793,9 @@ class ImportService:
             currency=row.currency,
             source_reference=row.source_reference,
             category_id=row.category_id,
+            merchant_normalized=row.merchant_normalized,
+            categorization_source=row.categorization_source,
+            categorization_confidence=row.categorization_confidence,
             warnings=_json_list(row.warnings),
             duplicate_status=row.duplicate_status,
             similar_transaction_id=row.similar_transaction_id,

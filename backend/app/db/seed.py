@@ -23,10 +23,11 @@ from app.repositories.accounts import AccountRepository
 from app.repositories.categories import CategoryRepository
 from app.repositories.transactions import TransactionRepository
 from app.repositories.users import UserRepository
+from app.services.categorization.catalog import STARTER_CATEGORIES
 
 SEED_NAMESPACE = uuid.UUID("6f3d2c1a-9b8e-4d7c-a5f4-3210fedcba98")
 
-CATEGORIES = ("Salary", "Groceries", "Housing", "Transfer", "Interest")
+CATEGORIES = STARTER_CATEGORIES
 
 ACCOUNTS = (
     {

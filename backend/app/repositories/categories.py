@@ -16,6 +16,10 @@ class CategoryRepository:
         )
         return list(self._session.scalars(statement))
 
+    def get_by_name(self, user_id: uuid.UUID, name: str) -> Category | None:
+        statement = select(Category).where(Category.user_id == user_id, Category.name == name)
+        return self._session.scalar(statement)
+
     def get_for_user(self, user_id: uuid.UUID, category_id: uuid.UUID) -> Category | None:
         statement = select(Category).where(
             Category.user_id == user_id, Category.id == category_id

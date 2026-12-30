@@ -33,6 +33,7 @@ from app.repositories.users import UserRepository
 
 LEDGER_TABLES = (
     "transactions",
+    "categorization_rules",
     "import_rows",
     "import_batches",
     "documents",

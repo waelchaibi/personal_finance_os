@@ -1,4 +1,5 @@
 from app.models.account import Account
+from app.models.categorization_rule import CategorizationRule
 from app.models.category import Category
 from app.models.document import Document
 from app.models.import_batch import ImportBatch
@@ -8,6 +9,7 @@ from app.models.user import User
 
 __all__ = [
     "Account",
+    "CategorizationRule",
     "Category",
     "Document",
     "ImportBatch",
