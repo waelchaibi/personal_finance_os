@@ -18,11 +18,15 @@ def get_engine() -> Engine:
     return _engine
 
 
-def get_session() -> Generator[Session, None, None]:
+def get_session_factory() -> sessionmaker[Session]:
     if _session_factory is None:
         get_engine()
     assert _session_factory is not None
-    session = _session_factory()
+    return _session_factory
+
+
+def get_session() -> Generator[Session, None, None]:
+    session = get_session_factory()()
     try:
         yield session
     finally:

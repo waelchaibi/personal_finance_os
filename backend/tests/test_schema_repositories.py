@@ -1,0 +1,63 @@
+from datetime import date
+
+from app.models.document import Document
+from app.models.import_batch import ImportBatch
+from app.models.user import User
+from app.repositories.accounts import AccountRepository
+from app.repositories.documents import DocumentRepository
+from app.repositories.import_batches import ImportBatchRepository
+from app.repositories.users import UserRepository
+from sqlalchemy import inspect
+from sqlalchemy.orm import Session
+
+
+def test_ledger_tables_exist(db_session: Session) -> None:
+    tables = set(inspect(db_session.get_bind()).get_table_names())
+    assert {
+        "users",
+        "accounts",
+        "categories",
+        "documents",
+        "import_batches",
+        "transactions",
+    }.issubset(tables)
+
+
+def test_document_and_import_batch_repositories_are_user_scoped(
+    db_session: Session, seeded_user: User
+) -> None:
+    owned = AccountRepository(db_session).list_for_user(seeded_user.id)[0]
+    other = UserRepository(db_session).add(
+        User(email="docs-other@localhost.example", display_name="Docs Other")
+    )
+    documents = DocumentRepository(db_session)
+    batches = ImportBatchRepository(db_session)
+    document = documents.add(
+        Document(
+            user_id=seeded_user.id,
+            account_id=owned.id,
+            original_filename="synthetic-statement.txt",
+            mime_type="text/plain",
+            storage_key="seed/synthetic-statement",
+            file_hash="abc123",
+            statement_period_start=date(2026, 12, 1),
+            statement_period_end=date(2026, 12, 31),
+            processing_status="stored",
+        )
+    )
+    batch = batches.add(
+        ImportBatch(
+            user_id=seeded_user.id,
+            account_id=owned.id,
+            document_id=document.id,
+            source_type="manual",
+            status="committed",
+            row_count=0,
+        )
+    )
+    db_session.commit()
+
+    assert documents.get_for_user(seeded_user.id, document.id) is not None
+    assert documents.get_for_user(other.id, document.id) is None
+    assert batches.get_for_user(seeded_user.id, batch.id) is not None
+    assert batches.get_for_user(other.id, batch.id) is None
