@@ -20,6 +20,11 @@ export type AccountResponse = {
   is_active: boolean;
 };
 
+export type CategoryResponse = {
+  id: string;
+  name: string;
+};
+
 export type TransactionResponse = {
   id: string;
   account_id: string;
@@ -33,28 +38,159 @@ export type TransactionResponse = {
   status: string;
 };
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`);
-  const body = (await response.json()) as T;
-  if (!response.ok) {
-    throw new Error(`${path} returned ${response.status}: ${JSON.stringify(body)}`);
+export type ImportInspection = {
+  encoding: string;
+  delimiter: string;
+  headers: string[];
+  sample_rows: string[][];
+  row_count: number;
+};
+
+export type ImportBatchResponse = {
+  id: string;
+  account_id: string;
+  document_id: string | null;
+  source_type: string;
+  adapter_name: string | null;
+  status: string;
+  row_count: number;
+  imported_count: number;
+  skipped_duplicate_count: number;
+  invalid_count: number;
+  error_summary: string | null;
+  detected_encoding: string | null;
+  detected_delimiter: string | null;
+  original_filename: string | null;
+  reused: boolean;
+  inspection: ImportInspection | null;
+  created_at: string;
+};
+
+export type ImportRowResponse = {
+  id: string;
+  import_batch_id: string;
+  source_row_number: number;
+  raw_cells: string[];
+  transaction_date: string | null;
+  booking_date: string | null;
+  description_original: string | null;
+  amount: string | null;
+  currency: string | null;
+  source_reference: string | null;
+  category_id: string | null;
+  warnings: string[];
+  duplicate_status: string;
+  similar_transaction_id: string | null;
+  review_status: string;
+};
+
+export type ImportPreviewResponse = {
+  batch: ImportBatchResponse;
+  rows: ImportRowResponse[];
+};
+
+export type CsvMappingRequest = {
+  transaction_date: string;
+  booking_date?: string | null;
+  description: string;
+  amount?: string | null;
+  debit?: string | null;
+  credit?: string | null;
+  currency?: string | null;
+  source_reference?: string | null;
+  date_format: "YYYY-MM-DD" | "DD/MM/YYYY";
+  decimal_separator: "." | ",";
+  thousands_separator?: "" | "." | "," | " ";
+};
+
+async function readBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return null;
   }
-  return body;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, init);
+  const body = await readBody(response);
+  if (!response.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body
+        ? JSON.stringify((body as { detail: unknown }).detail)
+        : JSON.stringify(body);
+    throw new Error(`${path} returned ${response.status}: ${detail}`);
+  }
+  return body as T;
 }
 
 export function getHealth(): Promise<HealthResponse> {
-  return getJson<HealthResponse>("/health");
+  return request<HealthResponse>("/health");
 }
 
 export function getReadiness(): Promise<ReadinessResponse> {
-  return getJson<ReadinessResponse>("/health/ready");
+  return request<ReadinessResponse>("/health/ready");
 }
 
 export function getAccounts(): Promise<AccountResponse[]> {
-  return getJson<AccountResponse[]>("/accounts");
+  return request<AccountResponse[]>("/accounts");
+}
+
+export function getCategories(): Promise<CategoryResponse[]> {
+  return request<CategoryResponse[]>("/categories");
 }
 
 export function getTransactions(accountId?: string): Promise<TransactionResponse[]> {
   const query = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
-  return getJson<TransactionResponse[]>(`/transactions${query}`);
+  return request<TransactionResponse[]>(`/transactions${query}`);
+}
+
+export function getImports(): Promise<ImportBatchResponse[]> {
+  return request<ImportBatchResponse[]>("/imports");
+}
+
+export function uploadCsv(accountId: string, file: File): Promise<ImportBatchResponse> {
+  const body = new FormData();
+  body.append("account_id", accountId);
+  body.append("file", file);
+  return request<ImportBatchResponse>("/imports/csv", { method: "POST", body });
+}
+
+export function applyImportMapping(
+  batchId: string,
+  mapping: CsvMappingRequest,
+): Promise<ImportPreviewResponse> {
+  return request<ImportPreviewResponse>(`/imports/${batchId}/mapping`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(mapping),
+  });
+}
+
+export function getImportPreview(batchId: string): Promise<ImportPreviewResponse> {
+  return request<ImportPreviewResponse>(`/imports/${batchId}/rows`);
+}
+
+export function updateImportRow(
+  batchId: string,
+  rowId: string,
+  update: { category_id?: string | null; review_status?: string; clear_category?: boolean },
+): Promise<ImportRowResponse> {
+  return request<ImportRowResponse>(`/imports/${batchId}/rows/${rowId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
+}
+
+export function commitImport(batchId: string): Promise<{
+  batch: ImportBatchResponse;
+  imported_count: number;
+  skipped_duplicate_count: number;
+}> {
+  return request(`/imports/${batchId}/commit`, { method: "POST" });
 }

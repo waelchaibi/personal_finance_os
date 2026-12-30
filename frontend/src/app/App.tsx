@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import ImportsScreen from "../features/imports/ImportsScreen";
 import TransactionsScreen from "../features/transactions/TransactionsScreen";
 import { apiBaseUrl, getHealth, getReadiness } from "../lib/api";
 
@@ -8,7 +9,7 @@ type LoadState =
   | { kind: "ok"; health: string; ready: string; database: string }
   | { kind: "error"; message: string };
 
-type View = "health" | "transactions";
+type View = "health" | "transactions" | "imports";
 
 function HealthPanel() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -68,8 +69,8 @@ export default function App() {
   const [view, setView] = useState<View>("transactions");
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-4xl flex-col px-6 py-12">
-      <p className="text-sm uppercase tracking-[0.2em] text-stone-500">Phase 1 ledger</p>
+    <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-6 py-12">
+      <p className="text-sm uppercase tracking-[0.2em] text-stone-500">Phase 2 CSV import</p>
       <h1 className="mt-2 text-3xl font-semibold">Personal Finance OS</h1>
       <p className="mt-3 text-stone-600">
         The app calls the backend at <code>{apiBaseUrl}</code>.
@@ -87,6 +88,15 @@ export default function App() {
         <button
           type="button"
           className={`rounded-md px-3 py-2 text-sm ${
+            view === "imports" ? "bg-stone-900 text-white" : "bg-white text-stone-700"
+          }`}
+          onClick={() => setView("imports")}
+        >
+          Imports
+        </button>
+        <button
+          type="button"
+          className={`rounded-md px-3 py-2 text-sm ${
             view === "health" ? "bg-stone-900 text-white" : "bg-white text-stone-700"
           }`}
           onClick={() => setView("health")}
@@ -94,7 +104,11 @@ export default function App() {
           Health
         </button>
       </nav>
-      <div className="mt-6">{view === "transactions" ? <TransactionsScreen /> : <HealthPanel />}</div>
+      <div className="mt-6">
+        {view === "transactions" && <TransactionsScreen />}
+        {view === "imports" && <ImportsScreen />}
+        {view === "health" && <HealthPanel />}
+      </div>
     </main>
   );
 }

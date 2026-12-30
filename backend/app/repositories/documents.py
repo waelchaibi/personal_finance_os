@@ -22,6 +22,16 @@ class DocumentRepository:
         statement = select(Document).where(Document.user_id == user_id, Document.id == document_id)
         return self._session.scalar(statement)
 
+    def get_for_user_account_hash(
+        self, user_id: uuid.UUID, account_id: uuid.UUID, file_hash: str
+    ) -> Document | None:
+        statement = select(Document).where(
+            Document.user_id == user_id,
+            Document.account_id == account_id,
+            Document.file_hash == file_hash,
+        )
+        return self._session.scalar(statement)
+
     def add(self, document: Document) -> Document:
         self._session.add(document)
         self._session.flush()

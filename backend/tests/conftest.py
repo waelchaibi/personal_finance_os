@@ -15,6 +15,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("CORS_ORIGINS", "http://localhost:5173")
 os.environ.setdefault("LOCAL_USER_EMAIL", "owner@localhost.example")
+os.environ.setdefault("UPLOAD_DIR", "/tmp/personal_finance_os_test_uploads")
 
 from app.core.config import get_settings
 from app.core.money import as_money
@@ -32,6 +33,7 @@ from app.repositories.users import UserRepository
 
 LEDGER_TABLES = (
     "transactions",
+    "import_rows",
     "import_batches",
     "documents",
     "categories",
