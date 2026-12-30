@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
@@ -38,7 +38,8 @@ class ImportBatchRepository:
     def get_for_user_account_file_hash(
         self, user_id: uuid.UUID, account_id: uuid.UUID, file_hash: str
     ) -> ImportBatch | None:
-        """Most recent import batch tied to any document with this content hash."""
+        """Batch to reuse for this file: committed if any, else the newest preview batch."""
+        committed_first = case((ImportBatch.status == "committed", 0), else_=1)
         statement = (
             select(ImportBatch)
             .join(
@@ -51,7 +52,11 @@ class ImportBatchRepository:
                 Document.account_id == account_id,
                 Document.file_hash == file_hash,
             )
-            .order_by(ImportBatch.created_at.desc(), ImportBatch.id.asc())
+            .order_by(
+                committed_first,
+                ImportBatch.created_at.desc(),
+                ImportBatch.id.asc(),
+            )
         )
         return self._session.scalars(statement).first()
 
