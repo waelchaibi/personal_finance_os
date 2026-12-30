@@ -47,6 +47,9 @@ def test_neighbour_pdf_preview_keeps_merchants_apart_and_suggests_categories(cli
     assert Decimal(str(rows[0]["categorization_confidence"])) >= Decimal("0.7000")
     assert rows[0]["merchant_normalized"]
     assert "synthmarket" in rows[0]["merchant_normalized"]
+    assert "carte" not in rows[0]["merchant_normalized"]
+    assert "synthcafe" in rows[1]["merchant_normalized"]
+    assert "carte" not in rows[1]["merchant_normalized"]
 
 
 def test_preview_override_and_manual_clear_are_sticky(client) -> None:

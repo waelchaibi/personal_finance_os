@@ -22,10 +22,13 @@ _TRAILING_META = re.compile(
 
 def normalize_bnp_merchant(description: str) -> str | None:
     working = description.strip()
-    working = _PREFIX.sub(" ", working)
-    working = _PACKED_DU.sub(" ", working)
-    working = _MASKED.sub(" ", working)
-    working = _LONG_REF.sub(" ", working)
+    previous = None
+    while working != previous:
+        previous = working
+        working = _PREFIX.sub(" ", working).strip()
+        working = _PACKED_DU.sub(" ", working).strip()
+        working = _MASKED.sub(" ", working).strip()
+        working = _LONG_REF.sub(" ", working).strip()
     merchant = generic_merchant(working)
     if merchant is None:
         return None
