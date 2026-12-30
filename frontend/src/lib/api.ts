@@ -29,14 +29,19 @@ export type CategoryResponse = {
 export type TransactionResponse = {
   id: string;
   account_id: string;
+  import_batch_id: string | null;
   transaction_date: string;
   booking_date: string | null;
   description_original: string;
+  merchant_normalized: string | null;
   amount: string;
   currency: string;
   transaction_type: string;
+  category_id: string | null;
   is_internal_transfer: boolean;
   status: string;
+  categorization_source: string | null;
+  categorization_confidence: string | null;
 };
 
 export type ImportPdfReconciliation = {
@@ -93,6 +98,9 @@ export type ImportRowResponse = {
   currency: string | null;
   source_reference: string | null;
   category_id: string | null;
+  merchant_normalized: string | null;
+  categorization_source: string | null;
+  categorization_confidence: string | null;
   warnings: string[];
   duplicate_status: string;
   similar_transaction_id: string | null;
@@ -379,7 +387,12 @@ export function getImportPreview(batchId: string): Promise<ImportPreviewResponse
 export function updateImportRow(
   batchId: string,
   rowId: string,
-  update: { category_id?: string | null; review_status?: string; clear_category?: boolean },
+  update: {
+    category_id?: string | null;
+    review_status?: string;
+    clear_category?: boolean;
+    save_rule?: boolean;
+  },
 ): Promise<ImportRowResponse> {
   return request<ImportRowResponse>(`/imports/${batchId}/rows/${rowId}`, {
     method: "PATCH",
@@ -394,4 +407,62 @@ export function commitImport(batchId: string): Promise<{
   skipped_duplicate_count: number;
 }> {
   return request(`/imports/${batchId}/commit`, { method: "POST" });
+}
+
+export type RecategorizeResponse = {
+  candidate_count: number;
+  categorized_count: number;
+  needs_review_count: number;
+  remain_uncategorized_count: number;
+  skipped_protected_count: number;
+};
+
+export function previewRecategorize(): Promise<RecategorizeResponse> {
+  return request<RecategorizeResponse>("/transactions/recategorize");
+}
+
+export function applyRecategorize(): Promise<RecategorizeResponse> {
+  return request<RecategorizeResponse>("/transactions/recategorize", { method: "POST" });
+}
+
+export type DescriptionRepairCandidate = {
+  transaction_id: string;
+  import_batch_id: string;
+  source_row_number: number;
+  transaction_date: string;
+  amount: string;
+  current_description: string;
+  repaired_description: string;
+};
+
+export type DescriptionRepairResponse = {
+  candidate_count: number;
+  changed_count: number;
+  unchanged_count: number;
+  unmatched_count: number;
+  applied: boolean;
+  candidates: DescriptionRepairCandidate[];
+};
+
+export function previewDescriptionRepair(): Promise<DescriptionRepairResponse> {
+  return request<DescriptionRepairResponse>("/transactions/description-repair");
+}
+
+export function applyDescriptionRepair(): Promise<DescriptionRepairResponse> {
+  return request<DescriptionRepairResponse>("/transactions/description-repair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
+export function updateTransactionCategory(
+  transactionId: string,
+  update: { category_id?: string | null; clear_category?: boolean; save_rule?: boolean },
+): Promise<TransactionResponse> {
+  return request<TransactionResponse>(`/transactions/${transactionId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
 }

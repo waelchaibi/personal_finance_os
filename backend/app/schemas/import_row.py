@@ -1,5 +1,6 @@
 import uuid
 from datetime import date
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,6 +21,9 @@ class ImportRowRead(BaseModel):
     currency: str | None
     source_reference: str | None
     category_id: uuid.UUID | None
+    merchant_normalized: str | None = None
+    categorization_source: str | None = None
+    categorization_confidence: Decimal | None = None
     warnings: list[str]
     duplicate_status: str
     similar_transaction_id: uuid.UUID | None
@@ -38,3 +42,4 @@ class ImportRowUpdate(BaseModel):
     category_id: uuid.UUID | None = None
     review_status: str | None = None
     clear_category: bool = False
+    save_rule: bool = False

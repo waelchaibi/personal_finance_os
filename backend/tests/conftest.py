@@ -32,7 +32,9 @@ from app.repositories.transactions import TransactionRepository
 from app.repositories.users import UserRepository
 
 LEDGER_TABLES = (
+    "description_repair_audits",
     "transactions",
+    "categorization_rules",
     "import_rows",
     "import_batches",
     "documents",

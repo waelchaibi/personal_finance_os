@@ -15,6 +15,7 @@ from app.ingestion.pdf.layout import (
     DEB_MIN,
     VAL_MAX,
     VAL_MIN,
+    PositionedRow,
     Word,
     cluster_rows,
     words_from_page,
@@ -27,6 +28,10 @@ AMOUNT_TOKEN = re.compile(r"^(\d[\d\s]*),(\d{2})$")
 THOUSAND_GROUP = re.compile(r"^\d{1,3}$")
 FULL_DATE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 SOLDE_AS_OF = re.compile(r"\bAU\s+(\d{2})\.(\d{2})\.(\d{4})\b", re.IGNORECASE)
+# Libellé on this BNP layout sits a fraction of a point above the date row.
+NEAR_LIBELLE_DY = 1.5
+# After a near-libellé movement, later wraps stay close; a large gap is a page tail.
+LAST_WRAP_GAP_MAX = 25.0
 
 
 @dataclass(frozen=True)
@@ -164,55 +169,92 @@ def _row_amount(words: list) -> tuple[Decimal | None, list[str]]:
     return None, warnings
 
 
+def _near_libelle_index(body: list[PositionedRow], anchor_index: int) -> int | None:
+    anchor_y = body[anchor_index].y
+    best: int | None = None
+    best_dy = NEAR_LIBELLE_DY + 1
+    for index, row in enumerate(body):
+        if index == anchor_index:
+            continue
+        if _is_operation_anchor(row.words) or _is_non_transaction_block(row.words):
+            continue
+        if not _description_tokens(row.words):
+            continue
+        delta = abs(row.y - anchor_y)
+        if delta <= NEAR_LIBELLE_DY and delta < best_dy:
+            best = index
+            best_dy = delta
+    return best
+
+
+def _owned_description_parts(
+    body: list[PositionedRow],
+    anchors: list[int],
+    near_by_anchor: dict[int, int | None],
+    anchor_pos: int,
+) -> list[str]:
+    anchor_index = anchors[anchor_pos]
+    anchor = body[anchor_index]
+    near_index = near_by_anchor[anchor_index]
+    parts: list[str] = []
+    last_owned_y = anchor.y
+    if near_index is not None and body[near_index].y < anchor.y:
+        parts.extend(_description_tokens(body[near_index].words))
+        last_owned_y = body[near_index].y
+    parts.extend(_description_tokens(anchor.words))
+    if near_index is not None and body[near_index].y > anchor.y:
+        parts.extend(_description_tokens(body[near_index].words))
+        last_owned_y = body[near_index].y
+
+    stop_y: float | None = None
+    if anchor_pos + 1 < len(anchors):
+        next_anchor = anchors[anchor_pos + 1]
+        next_near = near_by_anchor[next_anchor]
+        stop_y = body[next_near].y if next_near is not None else body[next_anchor].y
+
+    has_near_libelle = near_index is not None
+    cursor = anchor_index + 1
+    while cursor < len(body):
+        row = body[cursor]
+        if stop_y is not None and row.y >= stop_y - 0.05:
+            break
+        if _is_operation_anchor(row.words) or _is_non_transaction_block(row.words):
+            break
+        tokens = _description_tokens(row.words)
+        if not tokens:
+            cursor += 1
+            continue
+        if stop_y is None and has_near_libelle and row.y - last_owned_y > LAST_WRAP_GAP_MAX:
+            break
+        parts.extend(tokens)
+        last_owned_y = row.y
+        cursor += 1
+    return parts
+
+
 def _parse_transactions_on_page(
     page: pymupdf.Page, page_number: int, default_year: int, start_index: int
 ) -> tuple[list[BnpParsedRow], int]:
     header_y = _find_header_y(page)
     if header_y is None:
         return [], start_index
-    rows_by_y = {row.y: row for row in cluster_rows(words_from_page(page))}
-    sorted_ys = sorted(y for y in rows_by_y if y > header_y)
+    body = [row for row in cluster_rows(words_from_page(page)) if row.y > header_y]
+    anchors = [index for index, row in enumerate(body) if _is_operation_anchor(row.words)]
+    near_by_anchor = {index: _near_libelle_index(body, index) for index in anchors}
     parsed: list[BnpParsedRow] = []
     index = start_index
-    cursor = 0
-    while cursor < len(sorted_ys):
-        y = sorted_ys[cursor]
-        row = rows_by_y[y]
+    for anchor_pos, anchor_index in enumerate(anchors):
+        row = body[anchor_index]
         op_date_words = [
             word for word in row.words if word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text)
         ]
-        if not op_date_words:
-            cursor += 1
-            continue
         amount, amount_warnings = _row_amount(row.words)
         value_words = [
             word.text
             for word in row.words
             if VAL_MIN < word.x0 < VAL_MAX and DATE_TOKEN.match(word.text)
         ]
-        nature_parts = _description_tokens(row.words)
-        back = cursor - 1
-        while back >= 0:
-            prev_row = rows_by_y[sorted_ys[back]]
-            if _is_operation_anchor(prev_row.words):
-                break
-            if _is_non_transaction_block(prev_row.words):
-                break
-            nature_parts = _description_tokens(prev_row.words) + nature_parts
-            back -= 1
-        scan = cursor + 1
-        while scan < len(sorted_ys):
-            next_row = rows_by_y[sorted_ys[scan]]
-            if _is_operation_anchor(next_row.words):
-                break
-            if _is_non_transaction_block(next_row.words):
-                break
-            tokens = _description_tokens(next_row.words)
-            if not tokens and any(word.x0 >= DEB_MIN for word in next_row.words):
-                scan += 1
-                continue
-            nature_parts.extend(tokens)
-            scan += 1
+        nature_parts = _owned_description_parts(body, anchors, near_by_anchor, anchor_pos)
         transaction_date = _parse_date_token(op_date_words[0].text, default_year)
         booking_date = _parse_date_token(value_words[0], default_year) if value_words else None
         description = " ".join(part for part in nature_parts if part).strip() or None
@@ -238,7 +280,6 @@ def _parse_transactions_on_page(
             )
         )
         index += 1
-        cursor = scan
     return parsed, index
 
 
