@@ -1,3 +1,4 @@
+import hashlib
 from datetime import date
 
 from app.models.document import Document
@@ -61,3 +62,49 @@ def test_document_and_import_batch_repositories_are_user_scoped(
     assert documents.get_for_user(other.id, document.id) is None
     assert batches.get_for_user(seeded_user.id, batch.id) is not None
     assert batches.get_for_user(other.id, batch.id) is None
+
+
+def test_batch_lookup_by_account_file_hash_ignores_orphan_document(
+    db_session: Session, seeded_user: User
+) -> None:
+    owned = AccountRepository(db_session).list_for_user(seeded_user.id)[0]
+    documents = DocumentRepository(db_session)
+    batches = ImportBatchRepository(db_session)
+    file_hash = hashlib.sha256(b"synthetic-or-hash-fixture").hexdigest()
+    linked = documents.add(
+        Document(
+            user_id=seeded_user.id,
+            account_id=owned.id,
+            original_filename="linked.pdf",
+            mime_type="application/pdf",
+            storage_key="linked.pdf",
+            file_hash=file_hash,
+            processing_status="stored",
+        )
+    )
+    active = batches.add(
+        ImportBatch(
+            user_id=seeded_user.id,
+            account_id=owned.id,
+            document_id=linked.id,
+            source_type="pdf",
+            status="committed",
+            row_count=1,
+        )
+    )
+    documents.add(
+        Document(
+            user_id=seeded_user.id,
+            account_id=owned.id,
+            original_filename="orphan.pdf",
+            mime_type="application/pdf",
+            storage_key="orphan.pdf",
+            file_hash=file_hash,
+            processing_status="stored",
+        )
+    )
+    db_session.commit()
+
+    found = batches.get_for_user_account_file_hash(seeded_user.id, owned.id, file_hash)
+    assert found is not None
+    assert found.id == active.id

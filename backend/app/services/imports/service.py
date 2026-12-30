@@ -114,15 +114,13 @@ class ImportService:
             raise ImportError(str(error)) from error
 
         file_hash = hashlib.sha256(payload).hexdigest()
-        existing_document = self._documents.get_for_user_account_hash(
+        existing_batch = self._batches.get_for_user_account_file_hash(
             user.id, account_id, file_hash
         )
-        if existing_document is not None:
-            existing_batch = self._batches.get_for_user_document(user.id, existing_document.id)
-            if existing_batch is not None:
-                result = self._batch_read(existing_batch, include_inspection=True)
-                result.reused = True
-                return result
+        if existing_batch is not None:
+            result = self._batch_read(existing_batch, include_inspection=True)
+            result.reused = True
+            return result
 
         storage_key = f"{uuid.uuid4().hex}.csv"
         storage_path = self._storage_path(storage_key)
@@ -192,17 +190,15 @@ class ImportService:
             raise ImportError("File is not a supported PDF")
 
         file_hash = hashlib.sha256(payload).hexdigest()
-        existing_document = self._documents.get_for_user_account_hash(
+        existing_batch = self._batches.get_for_user_account_file_hash(
             user.id, account_id, file_hash
         )
-        if existing_document is not None:
-            existing_batch = self._batches.get_for_user_document(user.id, existing_document.id)
-            if existing_batch is not None:
-                preview = self.get_preview(user.id, existing_batch.id)
-                if preview is not None:
-                    batch_read, rows = preview
-                    batch_read.reused = True
-                    return batch_read, rows
+        if existing_batch is not None:
+            preview = self.get_preview(user.id, existing_batch.id)
+            if preview is not None:
+                batch_read, rows = preview
+                batch_read.reused = True
+                return batch_read, rows
 
         storage_key = f"{uuid.uuid4().hex}.pdf"
         storage_path = self._storage_path(storage_key)

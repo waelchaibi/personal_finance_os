@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.document import Document
 from app.models.import_batch import ImportBatch
 
 
@@ -30,6 +31,26 @@ class ImportBatchRepository:
         statement = (
             select(ImportBatch)
             .where(ImportBatch.user_id == user_id, ImportBatch.document_id == document_id)
+            .order_by(ImportBatch.created_at.desc(), ImportBatch.id.asc())
+        )
+        return self._session.scalars(statement).first()
+
+    def get_for_user_account_file_hash(
+        self, user_id: uuid.UUID, account_id: uuid.UUID, file_hash: str
+    ) -> ImportBatch | None:
+        """Most recent import batch tied to any document with this content hash."""
+        statement = (
+            select(ImportBatch)
+            .join(
+                Document,
+                (ImportBatch.document_id == Document.id)
+                & (ImportBatch.user_id == Document.user_id),
+            )
+            .where(
+                Document.user_id == user_id,
+                Document.account_id == account_id,
+                Document.file_hash == file_hash,
+            )
             .order_by(ImportBatch.created_at.desc(), ImportBatch.id.asc())
         )
         return self._session.scalars(statement).first()

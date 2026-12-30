@@ -1,5 +1,11 @@
+import uuid
 from decimal import Decimal
 
+from sqlalchemy.orm import Session
+
+from app.models.document import Document
+from app.repositories.documents import DocumentRepository
+from app.repositories.import_batches import ImportBatchRepository
 from tests.fixtures.pdf.synthetic_bnp_builder import build_known_totals_pdf
 from tests.import_helpers import current_account_id
 
@@ -54,6 +60,52 @@ def test_synthetic_pdf_preview_and_idempotent_reimport(client) -> None:
     assert recommit.status_code == 200
     assert recommit.json()["imported_count"] == 2
     assert len(client.get("/transactions").json()) == before + 2
+
+
+def test_pdf_reupload_reuses_batch_when_hash_hits_orphan_document(
+    client, db_session: Session, seeded_user
+) -> None:
+    """Reuse must follow account file hash to an existing batch, not only the first document row."""
+    account_id = current_account_id(client)
+    payload = build_known_totals_pdf()
+    uploaded = client.post(
+        "/imports/pdf",
+        data={"account_id": account_id},
+        files={"file": ("synthetic_bnp.pdf", payload, "application/pdf")},
+    )
+    assert uploaded.status_code == 200
+    batch_id = uploaded.json()["batch"]["id"]
+    batch = ImportBatchRepository(db_session).get_for_user(
+        seeded_user.id, uuid.UUID(batch_id)
+    )
+    assert batch is not None
+    document = DocumentRepository(db_session).get_for_user(seeded_user.id, batch.document_id)
+    assert document is not None
+
+    DocumentRepository(db_session).add(
+        Document(
+            user_id=seeded_user.id,
+            account_id=document.account_id,
+            original_filename="orphan-synthetic.pdf",
+            mime_type="application/pdf",
+            storage_key=f"orphan-{uuid.uuid4().hex}.pdf",
+            file_hash=document.file_hash,
+            detected_format="pdf",
+            processing_status="stored",
+            extraction_method=None,
+        )
+    )
+    db_session.commit()
+
+    reused = client.post(
+        "/imports/pdf",
+        data={"account_id": account_id},
+        files={"file": ("synthetic_bnp.pdf", payload, "application/pdf")},
+    )
+    assert reused.status_code == 200
+    body = reused.json()
+    assert body["batch"]["reused"] is True
+    assert body["batch"]["id"] == batch_id
 
 
 def test_pdf_still_rejected_on_csv_route(client) -> None:
