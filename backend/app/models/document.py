@@ -1,11 +1,13 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Numeric,
     String,
     UniqueConstraint,
     Uuid,
@@ -39,6 +41,10 @@ class Document(Base):
     file_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     statement_period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
     statement_period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    recorded_opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    recorded_closing_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    recorded_opening_as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
+    recorded_closing_as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
     detected_institution: Mapped[str | None] = mapped_column(String(200), nullable=True)
     detected_format: Mapped[str | None] = mapped_column(String(50), nullable=True)
     processing_status: Mapped[str] = mapped_column(String(50), nullable=False)

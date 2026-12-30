@@ -26,6 +26,7 @@ DATE_TOKEN = re.compile(r"^(\d{2})\.(\d{2})(?:\.(\d{4}))?$")
 AMOUNT_TOKEN = re.compile(r"^(\d[\d\s]*),(\d{2})$")
 THOUSAND_GROUP = re.compile(r"^\d{1,3}$")
 FULL_DATE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
+SOLDE_AS_OF = re.compile(r"\bAU\s+(\d{2})\.(\d{2})\.(\d{4})\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,8 @@ class ReconciliationSummary:
     movements_total: Decimal
     balances_reconcile: bool | None
     warnings: list[str]
+    opening_as_of: date | None = None
+    closing_as_of: date | None = None
 
 
 @dataclass(frozen=True)
@@ -263,17 +266,30 @@ def _balance_amount_from_neighbors(
     return None
 
 
-def _balance_from_solde_line(page: pymupdf.Page) -> Decimal | None:
+def _date_from_full_match(match: re.Match[str]) -> date:
+    return date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+
+
+def _solde_as_of_from_text(texts: str) -> date | None:
+    match = SOLDE_AS_OF.search(texts)
+    if match is None:
+        return None
+    return _date_from_full_match(match)
+
+
+def _balance_from_solde_line(page: pymupdf.Page) -> tuple[Decimal | None, date | None]:
     clustered = cluster_rows(words_from_page(page))
     for index, row in enumerate(clustered):
-        texts = " ".join(word.text for word in row.words).upper()
-        if "SOLDE" not in texts:
+        texts = " ".join(word.text for word in row.words)
+        upper = texts.upper()
+        if "SOLDE" not in upper:
             continue
-        debitor = "DEBIT" in texts or "DEBITEUR" in texts
-        creditor = "CREDIT" in texts or "CREDITEUR" in texts
+        as_of = _solde_as_of_from_text(texts)
+        debitor = "DEBIT" in upper or "DEBITEUR" in upper
+        creditor = "CREDIT" in upper or "CREDITEUR" in upper
         amount = _amount_from_words(row.words, debitor=debitor and not creditor)
         if amount is not None:
-            return amount
+            return amount, as_of
         neighbors: list = []
         if index > 0:
             neighbors.append(clustered[index - 1])
@@ -283,8 +299,10 @@ def _balance_from_solde_line(page: pymupdf.Page) -> Decimal | None:
             neighbors, debitor=debitor, creditor=creditor
         )
         if amount is not None:
-            return amount
-    return None
+            return amount, as_of
+        if as_of is not None:
+            return None, as_of
+    return None, None
 
 
 def parse_bnp_statement(pages: list[pymupdf.Page]) -> BnpParseResult:
@@ -299,8 +317,8 @@ def parse_bnp_statement(pages: list[pymupdf.Page]) -> BnpParseResult:
     movements_total = sum(
         (row.amount for row in all_rows if row.amount is not None), Decimal("0.00")
     )
-    opening = _balance_from_solde_line(pages[0]) if pages else None
-    closing = _balance_from_solde_line(pages[-1]) if pages else None
+    opening, opening_as_of = _balance_from_solde_line(pages[0]) if pages else (None, None)
+    closing, closing_as_of = _balance_from_solde_line(pages[-1]) if pages else (None, None)
     recon_warnings: list[str] = []
     balances_reconcile: bool | None = None
     if opening is not None and closing is not None:
@@ -323,6 +341,8 @@ def parse_bnp_statement(pages: list[pymupdf.Page]) -> BnpParseResult:
             movements_total=movements_total,
             balances_reconcile=balances_reconcile,
             warnings=recon_warnings,
+            opening_as_of=opening_as_of,
+            closing_as_of=closing_as_of,
         ),
         default_year=default_year,
         parse_warnings=parse_warnings,

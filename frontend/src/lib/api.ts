@@ -17,6 +17,7 @@ export type AccountResponse = {
   currency: string;
   masked_external_reference: string | null;
   opening_balance: string | null;
+  opening_balance_as_of: string | null;
   is_active: boolean;
 };
 
@@ -143,6 +144,182 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(`${path} returned ${response.status}: ${detail}`);
   }
   return body as T;
+}
+
+export type AnalyticsWarning = {
+  code: string;
+  message: string;
+};
+
+export type AnalyticsFilters = {
+  date_from: string | null;
+  date_to: string | null;
+  account_id: string | null;
+  include_pending: boolean;
+  date_field: string;
+  currency: string | null;
+};
+
+export type BalanceResponse = {
+  kind: string;
+  amount: string | null;
+  currency: string | null;
+  as_of: string | null;
+  source: string | null;
+  reliability: string;
+};
+
+export type AccountBalanceResponse = {
+  account_id: string;
+  account_name: string;
+  currency: string;
+  recorded_balance: BalanceResponse;
+  calculated_balance: BalanceResponse;
+  displayed_balance: BalanceResponse;
+};
+
+export type OverviewResponse = {
+  filters: AnalyticsFilters;
+  income: string | null;
+  expenses: string | null;
+  net_cash_flow: string | null;
+  transaction_count: number;
+  excluded_transfer_count: number;
+  accounts: AccountBalanceResponse[];
+  consolidated_balance: BalanceResponse;
+  freshness: {
+    last_committed_import_at: string | null;
+    last_statement_date: string | null;
+    source_label: string;
+  };
+  warnings: AnalyticsWarning[];
+};
+
+export type MonthlyPoint = {
+  month: string;
+  income: string | null;
+  expenses: string | null;
+  net: string | null;
+  transaction_count: number;
+};
+
+export type MonthlySeriesResponse = {
+  filters: AnalyticsFilters;
+  months: MonthlyPoint[];
+  warnings: AnalyticsWarning[];
+};
+
+export type CategorySpendResponse = {
+  name: string;
+  total: string;
+  percent_of_expenses: string | null;
+  transaction_count: number;
+};
+
+export type CategoryBreakdownResponse = {
+  filters: AnalyticsFilters;
+  categories: CategorySpendResponse[];
+  expense_total: string | null;
+  warnings: AnalyticsWarning[];
+};
+
+export type AccountAnalyticsResponse = {
+  account_id: string;
+  account_name: string;
+  currency: string;
+  income: string | null;
+  expenses: string | null;
+  net: string | null;
+  transaction_count: number;
+  excluded_transfer_count: number;
+  transfer_in: string;
+  transfer_out: string;
+  recorded_balance: BalanceResponse;
+  calculated_balance: BalanceResponse;
+  displayed_balance: BalanceResponse;
+};
+
+export type AccountsAnalyticsResponse = {
+  filters: AnalyticsFilters;
+  accounts: AccountAnalyticsResponse[];
+  consolidated_income: string | null;
+  consolidated_expenses: string | null;
+  consolidated_net: string | null;
+  consolidated_transaction_count: number;
+  consolidated_excluded_transfer_count: number;
+  warnings: AnalyticsWarning[];
+};
+
+export type InsightsResponse = {
+  filters: AnalyticsFilters;
+  average_monthly_income: string | null;
+  average_monthly_expenses: string | null;
+  highest_spending_categories: CategorySpendResponse[];
+  largest_transactions: Array<{
+    id: string;
+    account_id: string;
+    transaction_date: string;
+    description_original: string;
+    amount: string;
+    currency: string;
+  }>;
+  previous_period: {
+    date_from: string;
+    date_to: string;
+    income: string | null;
+    expenses: string | null;
+    net: string | null;
+    income_delta: string | null;
+    expenses_delta: string | null;
+    net_delta: string | null;
+  } | null;
+  monthly_spending_trend: Array<{ month: string; expenses: string | null }>;
+  warnings: AnalyticsWarning[];
+};
+
+export type AnalyticsQuery = {
+  dateFrom?: string;
+  dateTo?: string;
+  accountId?: string;
+};
+
+function analyticsQuery(query: AnalyticsQuery): string {
+  const params = new URLSearchParams();
+  if (query.dateFrom) {
+    params.set("date_from", query.dateFrom);
+  }
+  if (query.dateTo) {
+    params.set("date_to", query.dateTo);
+  }
+  if (query.accountId) {
+    params.set("account_id", query.accountId);
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+export function getAnalyticsOverview(query: AnalyticsQuery = {}): Promise<OverviewResponse> {
+  return request<OverviewResponse>(`/analytics/overview${analyticsQuery(query)}`);
+}
+
+export function getAnalyticsMonthly(query: AnalyticsQuery = {}): Promise<MonthlySeriesResponse> {
+  return request<MonthlySeriesResponse>(`/analytics/monthly${analyticsQuery(query)}`);
+}
+
+export function getAnalyticsCategories(
+  query: AnalyticsQuery = {},
+): Promise<CategoryBreakdownResponse> {
+  return request<CategoryBreakdownResponse>(`/analytics/categories${analyticsQuery(query)}`);
+}
+
+export function getAnalyticsAccounts(
+  query: AnalyticsQuery = {},
+): Promise<AccountsAnalyticsResponse> {
+  return request<AccountsAnalyticsResponse>(`/analytics/accounts${analyticsQuery(query)}`);
+}
+
+export function getAnalyticsInsights(query: AnalyticsQuery = {}): Promise<InsightsResponse> {
+  return request<InsightsResponse>(`/analytics/insights${analyticsQuery(query)}`);
 }
 
 export function getHealth(): Promise<HealthResponse> {
