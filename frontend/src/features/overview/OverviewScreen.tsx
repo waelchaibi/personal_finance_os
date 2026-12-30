@@ -276,8 +276,8 @@ export default function OverviewScreen() {
                         }}
                       />
                       <Legend />
-                      <Bar dataKey="income" fill="#44403c" />
-                      <Bar dataKey="expenses" fill="#a8a29e" />
+                      <Bar dataKey="income" fill="#44403c" isAnimationActive={false} />
+                      <Bar dataKey="expenses" fill="#a8a29e" isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -296,7 +296,13 @@ export default function OverviewScreen() {
                           return payload.netLabel ?? "Unknown";
                         }}
                       />
-                      <Line type="monotone" dataKey="net" stroke="#1c1917" strokeWidth={2} />
+                      <Line
+                        type="monotone"
+                        dataKey="net"
+                        stroke="#1c1917"
+                        strokeWidth={2}
+                        isAnimationActive={false}
+                      />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -324,7 +330,7 @@ export default function OverviewScreen() {
                           return payload.totalLabel;
                         }}
                       />
-                      <Bar dataKey="total" fill="#44403c" />
+                      <Bar dataKey="total" fill="#44403c" isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
