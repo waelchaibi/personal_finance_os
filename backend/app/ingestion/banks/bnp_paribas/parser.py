@@ -13,13 +13,14 @@ from app.ingestion.pdf.layout import (
     DATE_LEFT,
     DEB_MAX,
     DEB_MIN,
-    NATURE_MAX,
-    NATURE_MIN,
     VAL_MAX,
     VAL_MIN,
+    Word,
     cluster_rows,
     words_from_page,
 )
+
+DESC_MAX = DEB_MIN
 
 DATE_TOKEN = re.compile(r"^(\d{2})\.(\d{2})(?:\.(\d{4}))?$")
 AMOUNT_TOKEN = re.compile(r"^(\d[\d\s]*),(\d{2})$")
@@ -95,6 +96,38 @@ def _snippet(words: list[str], limit: int = 200) -> str:
     return joined[:limit]
 
 
+def _is_operation_anchor(words: list[Word]) -> bool:
+    return any(word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text) for word in words)
+
+
+def _is_non_transaction_block(words: list[Word]) -> bool:
+    joined = " ".join(word.text for word in words).upper()
+    if "SOLDE" in joined:
+        return True
+    if "AUTORISATION" in joined or "TAEG" in joined:
+        return True
+    if "DEBITEURS POUR LA PERIODE" in joined:
+        return True
+    return False
+
+
+def _description_tokens(words: list[Word]) -> list[str]:
+    parts: list[str] = []
+    for word in words:
+        if word.x0 >= DESC_MAX:
+            continue
+        if VAL_MIN <= word.x0 < VAL_MAX and DATE_TOKEN.match(word.text):
+            continue
+        if word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text):
+            continue
+        if AMOUNT_TOKEN.match(word.text.replace("\u00a0", " ")):
+            continue
+        text = word.text.strip()
+        if text:
+            parts.append(text)
+    return parts
+
+
 def _row_amount(words: list) -> tuple[Decimal | None, list[str]]:
     warnings: list[str] = []
     debit_tokens = [
@@ -146,28 +179,28 @@ def _parse_transactions_on_page(
             for word in row.words
             if VAL_MIN < word.x0 < VAL_MAX and DATE_TOKEN.match(word.text)
         ]
-        nature_parts = [
-            word.text for word in row.words if NATURE_MIN < word.x0 < NATURE_MAX
-        ]
+        nature_parts = _description_tokens(row.words)
+        back = cursor - 1
+        while back >= 0:
+            prev_row = rows_by_y[sorted_ys[back]]
+            if _is_operation_anchor(prev_row.words):
+                break
+            if _is_non_transaction_block(prev_row.words):
+                break
+            nature_parts = _description_tokens(prev_row.words) + nature_parts
+            back -= 1
         scan = cursor + 1
         while scan < len(sorted_ys):
-            y_next = sorted_ys[scan]
-            if y_next - y > 30:
+            next_row = rows_by_y[sorted_ys[scan]]
+            if _is_operation_anchor(next_row.words):
                 break
-            next_row = rows_by_y[y_next]
-            if any(word.x0 < DATE_LEFT and DATE_TOKEN.match(word.text) for word in next_row.words):
+            if _is_non_transaction_block(next_row.words):
                 break
-            has_debit = any(
-                DEB_MIN < word.x0 < DEB_MAX and AMOUNT_TOKEN.match(word.text)
-                for word in next_row.words
-            )
-            if has_debit:
-                break
-            if any(word.x0 > CRED_MIN and AMOUNT_TOKEN.match(word.text) for word in next_row.words):
-                break
-            nature_parts.extend(
-                word.text for word in next_row.words if NATURE_MIN < word.x0 < NATURE_MAX
-            )
+            tokens = _description_tokens(next_row.words)
+            if not tokens and any(word.x0 >= DEB_MIN for word in next_row.words):
+                scan += 1
+                continue
+            nature_parts.extend(tokens)
             scan += 1
         transaction_date = _parse_date_token(op_date_words[0].text, default_year)
         booking_date = _parse_date_token(value_words[0], default_year) if value_words else None
@@ -211,6 +244,21 @@ def _amount_from_words(words: list, *, debitor: bool) -> Decimal | None:
     return None
 
 
+def _balance_amount_from_neighbors(
+    neighbors: list, *, debitor: bool, creditor: bool
+) -> Decimal | None:
+    for neighbor in neighbors:
+        if _is_operation_anchor(neighbor.words) or _is_non_transaction_block(neighbor.words):
+            continue
+        column_words = [
+            word for word in neighbor.words if DEB_MIN < word.x0 < DEB_MAX or word.x0 > CRED_MIN
+        ]
+        amount = _amount_from_words(column_words, debitor=debitor and not creditor)
+        if amount is not None:
+            return amount
+    return None
+
+
 def _balance_from_solde_line(page: pymupdf.Page) -> Decimal | None:
     clustered = cluster_rows(words_from_page(page))
     for index, row in enumerate(clustered):
@@ -222,18 +270,16 @@ def _balance_from_solde_line(page: pymupdf.Page) -> Decimal | None:
         amount = _amount_from_words(row.words, debitor=debitor and not creditor)
         if amount is not None:
             return amount
-        for follow in clustered[index + 1 : index + 4]:
-            column_words = [
-                word
-                for word in follow.words
-                if DEB_MIN < word.x0 < DEB_MAX or word.x0 > CRED_MIN
-            ]
-            amount = _amount_from_words(column_words, debitor=debitor and not creditor)
-            if amount is not None:
-                return amount
-            amount = _amount_from_words(follow.words, debitor=debitor and not creditor)
-            if amount is not None:
-                return amount
+        neighbors: list = []
+        if index > 0:
+            neighbors.append(clustered[index - 1])
+        if index + 1 < len(clustered):
+            neighbors.append(clustered[index + 1])
+        amount = _balance_amount_from_neighbors(
+            neighbors, debitor=debitor, creditor=creditor
+        )
+        if amount is not None:
+            return amount
     return None
 
 

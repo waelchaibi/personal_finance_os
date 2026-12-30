@@ -41,3 +41,61 @@ def build_empty_text_pdf() -> bytes:
     payload = doc.tobytes()
     doc.close()
     return payload
+
+
+def build_description_line_above_date_pdf() -> bytes:
+    """Libellé slightly above the date/amount row (common BNP layout)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page.insert_text((28, 124), "Date", fontsize=9)
+    page.insert_text((68, 124), "Nature", fontsize=9)
+    page.insert_text((307, 124), "Valeur", fontsize=9)
+    page.insert_text((420, 124), "Débit", fontsize=9)
+    page.insert_text((516, 124), "Crédit", fontsize=9)
+    page.insert_text((68, 144.8), "SYNTHETIC LIBELLE ABOVE DATE", fontsize=9)
+    page.insert_text((28, 145.1), "02.12", fontsize=9)
+    page.insert_text((307, 145.1), "02.12", fontsize=9)
+    page.insert_text((420, 145.1), "9,99", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
+
+
+def build_far_wrapped_description_pdf() -> bytes:
+    """Description wrapped far below the anchor row on the same page."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page.insert_text((28, 124), "Date", fontsize=9)
+    page.insert_text((68, 124), "Nature", fontsize=9)
+    page.insert_text((307, 124), "Valeur", fontsize=9)
+    page.insert_text((420, 124), "Débit", fontsize=9)
+    page.insert_text((516, 124), "Crédit", fontsize=9)
+    page.insert_text((28, 200.0), "03.12", fontsize=9)
+    page.insert_text((307, 200.0), "03.12", fontsize=9)
+    page.insert_text((420, 200.0), "1,25", fontsize=9)
+    page.insert_text((68, 320.0), "SYNTHETIC WRAPPED LINE ONE", fontsize=9)
+    page.insert_text((68, 335.0), "SYNTHETIC WRAPPED LINE TWO", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
+
+
+def build_solde_before_movement_pdf() -> bytes:
+    """SOLDE line followed by first movement — opening must not borrow movement amount."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 40), SYNTHETIC_INSTITUTION, fontsize=11)
+    page.insert_text((28, 124), "Date", fontsize=9)
+    page.insert_text((68, 124), "Nature", fontsize=9)
+    page.insert_text((307, 124), "Valeur", fontsize=9)
+    page.insert_text((420, 124), "Débit", fontsize=9)
+    page.insert_text((516, 124), "Crédit", fontsize=9)
+    page.insert_text((68, 160), "SOLDE DEBITEUR AU 01.12.2026", fontsize=9)
+    page.insert_text((68, 175.1), "SYNTHETIC FIRST MOVEMENT", fontsize=9)
+    page.insert_text((28, 175.4), "01.12", fontsize=9)
+    page.insert_text((420, 175.4), "4,00", fontsize=9)
+    payload = doc.tobytes()
+    doc.close()
+    return payload
